@@ -137,8 +137,8 @@ fi
 # there; recreating it joins the current nginx namespace. (DEPLOYMENT.md,
 # "Recreating single containers by hand".)
 exporter_listening() {
-  local i
-  for i in 1 2 3 4 5; do
+  local _
+  for _ in 1 2 3 4 5; do
     if "${COMPOSE[@]}" exec -T nginx \
         wget -q -T 2 -O /dev/null http://127.0.0.1:4040/metrics 2>/dev/null; then
       return 0
