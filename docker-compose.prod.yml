@@ -778,8 +778,11 @@ services:
   # literal 127.0.0.1, which parses whether or not this container exists.
   #
   # The cost is that this container's netns disappears when nginx is recreated.
-  # It exits and `restart: unless-stopped` reattaches it to the new nginx; a
-  # failure to recover shows up as ContainerDown on the nginx-log scrape job.
+  # It does NOT exit when that happens — it stays `Up` in a dead namespace, so
+  # `restart: unless-stopped` never fires and ContainerDown pages on the
+  # nginx-log scrape job. scripts/deploy.sh probes nginx:4040 after every
+  # deploy and recreates this container when it is detached; by hand, recreate
+  # nginx and this service together (DEPLOYMENT.md).
   #
   # Ports 9514/udp (syslog in) and 4040 (metrics out) are bound inside nginx's
   # namespace, so prometheus scrapes them at nginx:4040 — see prometheus.yml.
