@@ -126,6 +126,39 @@ if [ "$("${COMPOSE[@]}" ps -a migrate --format '{{.ExitCode}}')" != "0" ]; then
 fi
 
 "${COMPOSE[@]}" exec nginx nginx -s reload
+
+# nginx-log-exporter runs with `network_mode: "service:nginx"`, so whenever the
+# `up -d` above recreated (or restarted) nginx, the exporter is left in a
+# network namespace that no longer exists: still `Up`, but nothing listens on
+# :4040, the nginx-log scrape fails and ContainerDown pages every two minutes
+# until someone notices. `restart: unless-stopped` does not save it — the
+# process never exits. Probe the port from inside nginx's namespace (where the
+# exporter is supposed to live) and recreate the exporter alone if it is not
+# there; recreating it joins the current nginx namespace. (DEPLOYMENT.md,
+# "Recreating single containers by hand".)
+exporter_listening() {
+  local i
+  for i in 1 2 3 4 5; do
+    if "${COMPOSE[@]}" exec -T nginx \
+        wget -q -T 2 -O /dev/null http://127.0.0.1:4040/metrics 2>/dev/null; then
+      return 0
+    fi
+    sleep 2
+  done
+  return 1
+}
+if [ -n "$("${COMPOSE[@]}" ps -q nginx-log-exporter 2>/dev/null)" ]; then
+  if ! exporter_listening; then
+    echo "nginx-log-exporter is detached from nginx's network namespace — recreating it..."
+    "${COMPOSE[@]}" up -d --force-recreate --no-deps nginx-log-exporter
+    if ! exporter_listening; then
+      # Not fatal, same reasoning as the Prometheus block below.
+      echo "WARNING: nginx-log-exporter still not answering on nginx:4040." >&2
+      echo "         Check: ${COMPOSE[*]} logs nginx-log-exporter" >&2
+    fi
+  fi
+fi
+
 source scripts/lib/pitr-state.sh
 
 # Prometheus does not pick up its own config on a `git pull && deploy.sh`.
