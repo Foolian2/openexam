@@ -8,6 +8,13 @@ All notable changes to OpenExam are documented here. The format follows
 
 ## [1.0.1] - 2026-12-03
 
+> **Upgrading from 1.0.0 needs manual steps.** This release is numbered as a
+> patch, but `./openexam update` and `deploy.sh` only take care of the
+> database migration. Also regenerate SEB Config Keys and hand out fresh `.seb`
+> files, run `scripts/setup-monitoring.sh` if you use the monitoring profile,
+> and run `scripts/create-cap-site-key.sh` and recreate nginx. Deploy between
+> exams. See **Upgrade notes** below.
+
 ### Fixed
 
 - Preserve queued answers through submission, reconnects, storage denial and
@@ -55,18 +62,22 @@ All notable changes to OpenExam are documented here. The format follows
 
 ### Upgrade notes
 
-- Apply the additive `PAGE_FOCUS_LOST` database migration before updating the web
-  and WebSocket services. Deploy both services together between exams.
+- `deploy.sh` applies the additive `PAGE_FOCUS_LOST` database migration itself.
+  The web service waits for it; the WebSocket service starts alongside it and
+  does not, so deploy between exams. Deploy both services together.
 - Regenerate stored SEB Config Keys and download fresh `.seb` files before testing
   or starting another exam; existing clients retain their launch configuration.
 - Run `scripts/setup-monitoring.sh` before starting the updated monitoring profile
   to set `ALERTMANAGER_CONFIG_GID`.
 - After deploying, run `scripts/create-cap-site-key.sh` once: it keeps the
   existing site key and gives it the class-sized Cap rate limit. Then recreate
-  nginx (`up -d --force-recreate --no-deps nginx`) so the new Cap request
-  checks load; `deploy.sh`'s reload keeps the previously rendered config.
+  nginx together with its log exporter
+  (`up -d --force-recreate --no-deps nginx nginx-log-exporter`) so the new Cap
+  request checks load; `deploy.sh`'s reload keeps the previously rendered
+  config. Recreating nginx alone leaves the exporter in a dead network
+  namespace (see DEPLOYMENT.md, "Recreating single containers by hand").
 - Node 26 and pnpm 12.3.4 are required. The WebSocket module requires Go 1.26;
-  its production image and CI use Go 1.27.2.
+  its production image and CI use Go 1.27.4.
 
 
 ## [1.0.0] - 2026-10-13
@@ -83,8 +94,17 @@ release.
   `Removed` / `Security` (per Keep a Changelog).
 - On release, rename that section to `## [X.Y.Z] - YYYY-MM-DD`, add a fresh empty
   `## [Unreleased]`, bump `package.json`, and tag the merge commit.
-- Breaking operator-facing changes (a required migration step, a removed env var) bump MAJOR;
-  new features bump MINOR; fixes bump PATCH.
+- MAJOR: breaking operator-facing changes — a removed or renamed env var, or a
+  migration that drops or renames something an older release reads (so
+  `scripts/rollback.sh` can no longer go back without a restore).
+- MINOR: new features, and any release that needs a manual operator step
+  (regenerate keys, run a script, recreate a container by hand).
+- PATCH: fixes and dependency updates that need no operator action. An
+  additive migration that `deploy.sh` applies on its own is not a manual step.
+- A release with manual steps opens with a short warning naming them, above its
+  first section, and repeats it at the top of the GitHub release notes.
+- 1.0.1 predates these rules and shipped manual steps as a patch; its notes
+  carry that warning.
 - Entries should describe user/operator-visible impact, not restate the commit message —
   "Added X so Y is now possible," not "refactored X."
 
