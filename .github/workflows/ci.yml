@@ -465,6 +465,7 @@ jobs:
           scripts/bootstrap-cert.sh scripts/configure-firewall.sh scripts/rollback.sh
           scripts/pitr-restore.sh scripts/test-restore.sh scripts/test-pitr-restore.sh
           scripts/test-restore-postgres.sh
+          scripts/lib/prometheus-config.sh scripts/test-prometheus-config.sh
 
       # ./openexam install local must run on macOS, whose /bin/bash is still
       # 3.2 — bash-4-only syntax (associative arrays, mapfile, ${v,,}) would
@@ -481,6 +482,9 @@ jobs:
 
       - name: Restore transaction against disposable Postgres
         run: bash scripts/test-restore-postgres.sh
+
+      - name: deploy.sh recreates Prometheus only on config change
+        run: bash scripts/test-prometheus-config.sh
 
   build:
     name: Build
