@@ -6,6 +6,19 @@ All notable changes to OpenExam are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- Stop `deploy.sh` from paging a false critical `ContainerDown` for a web
+  replica that the deploy itself replaced. It recreated Prometheus on every
+  deploy, right after rolling the app, so the restart dropped the marker that
+  retires a removed target and `up == 0` lingered for five minutes. Prometheus
+  is now recreated only when its config, rules or target files changed, and
+  before the app roll.
+- Validate a changed Prometheus config against the files on disk. The check ran
+  inside the running container, which still sees the previous
+  `prometheus.yml`, so a broken new file passed and Prometheus was recreated
+  into a crash loop.
+
 ## [1.0.1] - 2026-12-03
 
 > **Upgrading from 1.0.0 needs manual steps.** This release is numbered as a

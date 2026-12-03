@@ -99,6 +99,9 @@ graphify-out/
 # Written by scripts/deploy.sh, read by scripts/rollback.sh: which image tag
 # was deployed to THIS host and when. Host-local state, not repo content.
 .deploy-history
+# Written by scripts/lib/prometheus-config.sh: fingerprint of the Prometheus
+# config this host's Prometheus was last recreated with.
+.deploy-prometheus-config
 
 # Backup keys and recovery PDFs; never commit these.
 /secrets/

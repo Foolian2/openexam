@@ -113,6 +113,15 @@ for image in "${BUILT_IMAGES[@]}"; do
   docker tag "${image}:${IMAGE_TAG}" "${image}:latest"
 done
 
+# Before the roll, not after it, and only when the config changed: a
+# Prometheus recreated mid-roll pages ContainerDown for replicas that no
+# longer exist. See scripts/lib/prometheus-config.sh.
+source scripts/lib/prometheus-config.sh
+prometheus_sync_config || {
+  echo "WARNING: recreating Prometheus failed — monitoring may be down;" >&2
+  echo "         the app deploy continues. Check: ${COMPOSE_CMD} ps prometheus" >&2
+}
+
 "${COMPOSE[@]}" up -d --remove-orphans
 
 # Belt-and-suspenders: web already depends on migrate completing successfully,
@@ -160,38 +169,6 @@ if [ -n "$("${COMPOSE[@]}" ps -q nginx-log-exporter 2>/dev/null)" ]; then
 fi
 
 source scripts/lib/pitr-state.sh
-
-# Prometheus does not pick up its own config on a `git pull && deploy.sh`.
-# Two separate reasons, and only a recreate covers both:
-#
-#   - prometheus.yml is bind-mounted as a single FILE, and Docker binds a file
-#     by inode. `git pull` replaces the file rather than writing in place, so
-#     the running container keeps serving the old inode — a /-/reload would
-#     faithfully re-read the stale config. (See DEPLOYMENT.md, "Recreating
-#     single containers by hand".)
-#   - Compose will not recreate the service on its own: its image, service
-#     definition and mount paths are all unchanged by an app deploy.
-#
-# The consequence, before this existed: a scrape job or alert rule added in a
-# commit stayed inert on every host until someone recreated Prometheus by hand,
-# while `promtool` and the rules UI both reported everything healthy.
-#
-# Guarded on the container actually running, because the monitoring stack is
-# opt-in (scripts/setup-monitoring.sh) and most of this file must keep working
-# without it. Config is validated BEFORE the recreate so a typo fails loudly
-# here instead of leaving Prometheus down after an otherwise-good deploy.
-if [ -n "$("${COMPOSE[@]}" ps -q prometheus 2>/dev/null)" ]; then
-  echo "Validating Prometheus config..."
-  if "${COMPOSE[@]}" exec -T prometheus promtool check config /etc/prometheus/prometheus.yml; then
-    echo "Recreating Prometheus to pick up config and rule changes..."
-    "${COMPOSE[@]}" up -d --force-recreate --no-deps prometheus
-  else
-    # Not fatal: the app deploy above already succeeded, and failing here would
-    # wrongly imply it did not. Loud enough not to be missed.
-    echo "WARNING: Prometheus config failed validation — NOT recreating." >&2
-    echo "         Monitoring is running the previous config; fix and re-run." >&2
-  fi
-fi
 
 # Recorded after the deploy succeeds, never before: rollback.sh reads this file
 # to find "the previous deploy", and a tag that failed on the way up is not one.
