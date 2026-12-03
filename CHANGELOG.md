@@ -36,12 +36,16 @@ All notable changes to OpenExam are documented here. The format follows
 
 - Update the edge proxy to nginx 1.30.7, fixing the HTTP/2 remote code
   execution vulnerabilities CVE-2026-123007 and CVE-2026-123633.
-- Update Next.js to 16.4.5, better-auth to 1.7.17, nodemailer, sanitize-html,
-  Prisma 7.10.1 and the remaining minor/patch dependencies; clear all
-  production `pnpm audit` findings (Next.js, DOMPurify, nodemailer, sanitize-html).
-- Build ws-backend with Go 1.27.4 (net/http HTTP/1 server crash, CVE-2026-97033)
-  and pgx 5.12.0.
-- Rebase the web image on node:26-alpine 2026-11-11 (Node 26.13.1, OpenSSL 3.5.9).
+- Update Next.js to 16.4.6, better-auth to 1.7.28, @sentry/nextjs to 11.23,
+  nodemailer, sanitize-html, Prisma 7.10.1 and the remaining minor/patch
+  dependencies; clear all production `pnpm audit` findings (Next.js, DOMPurify,
+  nodemailer, sanitize-html, and the cross-spawn, ws, glob and minimatch
+  advisories reached through build and test tooling).
+- Build ws-backend with Go 1.27.4 (net/http HTTP/1 server crash, CVE-2026-97033),
+  pgx 5.13.0 and go-redis 9.24.1.
+- Rebase the web image on node:26-alpine 2026-12-01 (Node 26.14.0) and patch
+  OpenSSL to 3.5.10 (QUIC denial of service, CVE-2026-107494, CVE-2026-124709)
+  and BusyBox to 1.37.0-r32 (CVE-2026-140044) ahead of the upstream image.
 - Update the Cap captcha server to 3.1.17 (Bun 1.4.4 for CVE-2026-111497, a
   forged-instrumentation fix, Debian 13.7 base) and pin the dev image too.
 - Refuse non-JSON bodies and bodies over 32 KB on the public Cap routes, closing

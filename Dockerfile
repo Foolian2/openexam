@@ -21,18 +21,20 @@
 # Dependabot and re-verify before adopting a new base.
 
 # node:26-alpine (2026-11-11): Node 26.13.1, OpenSSL 3.5.9-r0
-FROM node:26-alpine@sha256:a90bda2938f2b57112d94ee2e3722c5346efca76e4a034042b5223197567a16c AS base
+FROM node:26-alpine@sha256:0b8e30cad39525bc7475b098af04fae90f37a981945a51bc129288087ec9129f AS base
 # OpenSSL is the one OS package whose fixes have repeatedly landed in
 # Alpine v3.24/main before upstream node:26-alpine was rebuilt (the
 # 2026-08-12 pin shipped 3.5.7-r0 with CVE-2026-14456 while 3.5.8-r0 was
 # already out). Upgrade the two packages in place so the fail-closed Trivy
 # gate stays meaningful between base-image rebuilds instead of being papered
 # over with an ignore entry; with a current base the layer is a no-op.
+# BusyBox joined the list when 1.37.0-r32 (CVE-2026-140044) landed in
+# v3.24/main ahead of the 2026-12 upstream node:26-alpine rebuild.
 #
 # Named explicitly rather than a blanket `apk upgrade`: a full upgrade would
 # silently drift every OS package away from the pinned digest, which is the
 # reproducibility the digest pin exists to provide.
-RUN apk upgrade --no-cache libcrypto3 libssl3
+RUN apk upgrade --no-cache libcrypto3 libssl3 busybox busybox-binsh ssl_client
 RUN npm install -g pnpm@12.3.4
 
 FROM base AS deps
@@ -114,15 +116,15 @@ COPY --from=deps /app/node_modules ./node_modules
 COPY scripts/setup-walg-sftp.mjs ./scripts/
 ENTRYPOINT ["node", "scripts/setup-walg-sftp.mjs"]
 
-FROM node:26-alpine@sha256:a90bda2938f2b57112d94ee2e3722c5346efca76e4a034042b5223197567a16c AS runner
+FROM node:26-alpine@sha256:0b8e30cad39525bc7475b098af04fae90f37a981945a51bc129288087ec9129f AS runner
 WORKDIR /app
 ENV NODE_ENV=production \
     HOSTNAME=0.0.0.0 \
     PORT=3000
-# Same OpenSSL patch as the base stage — this stage starts from the pinned
+# Same OpenSSL/BusyBox patch as the base stage — this stage starts from the pinned
 # digest directly, so it does not inherit that layer. This is the image the
 # Trivy gate actually scans (target: runner).
-RUN apk upgrade --no-cache libcrypto3 libssl3
+RUN apk upgrade --no-cache libcrypto3 libssl3 busybox busybox-binsh ssl_client
 # The stock npm bundled with the base image ships its own dependency tree
 # (brace-expansion, ip-address) with open HIGH advisories that trip the
 # fail-closed Trivy gate. The runner serves the standalone Next.js server —
