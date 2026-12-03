@@ -18,14 +18,14 @@ monitoring, grading, and result export — on a single small server.
 Built as a Maturitätsarbeit (Swiss gymnasium thesis) at Kantonsschule Uetikon am See. Licensed
 under the AGPL-3.0.
 
-> **Status: v1.0.0 — stable.** See [`DEPLOYMENT.md`](DEPLOYMENT.md) for production operations,
+> **Status: v1.0.1 — stable.** See [`DEPLOYMENT.md`](DEPLOYMENT.md) for production operations,
 > [`CHANGELOG.md`](CHANGELOG.md) for what changed, and [`SECURITY.md`](SECURITY.md) for reporting
 > vulnerabilities.
 
 [![CI](https://github.com/Foolian2/openexam/actions/workflows/ci.yml/badge.svg)](https://github.com/Foolian2/openexam/actions/workflows/ci.yml)
 [![Security](https://github.com/Foolian2/openexam/actions/workflows/security.yml/badge.svg)](https://github.com/Foolian2/openexam/actions/workflows/security.yml)
 [![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL--3.0-blue.svg)](./LICENSE)
-[![Version 1.0.0](https://img.shields.io/badge/version-1.0.0-informational)](CHANGELOG.md)
+[![Version 1.0.1](https://img.shields.io/badge/version-1.0.1-informational)](CHANGELOG.md)
 <br>
 ![Next.js 16](https://img.shields.io/badge/Next.js-16-000000?logo=nextdotjs&logoColor=white)
 ![Go](https://img.shields.io/badge/Go-WebSocket_backend-00ADD8?logo=go&logoColor=white)
