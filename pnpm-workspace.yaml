@@ -47,8 +47,22 @@ overrides:
   # @sentry/bundler-plugins still asks for glob ^13, whose minimatch is
   # vulnerable (GHSA for glob <=14.0.1 / minimatch <11.0.1). Only used for
   # source-map upload, which this deployment never runs; 14.x keeps the same
-  # exports, so the scoped bump is safe.
-  '@sentry/bundler-plugins>glob': 14.0.3
+  # exports, so the scoped bump is safe. 14.0.6+ also applies braceExpandMax
+  # to `ignore` patterns (GHSA-qxr8-q827-836c).
+  '@sentry/bundler-plugins>glob': 14.0.7
+  # glob 14 accepts minimatch ^11.0.5, which still resolves the 11.0.x
+  # releases with quadratic wildcard compile, the escape() mismatch and the
+  # unbounded pattern cache (GHSA-cf2h-pxjq-68xw, -c859-jr93-m5j4,
+  # -hqmv-qgp3-jx75). Scoped to the 11.x line.
+  'minimatch@>=11.0.0 <11.0.8': ^11.0.10
+  # Reached through prisma's dev tooling (@prisma/dev>foreground-child).
+  # The Windows batch-file command injection cannot apply to the Linux
+  # images, but it is in the prod tree, so the audit gate sees it
+  # (GHSA-ghv9-86vm-4v8m, critical). Same major.
+  'cross-spawn@>=7.0.0 <7.1.0': ^7.1.2
+  # Reached through better-auth's vitest peer (happy-dom), which still
+  # resolves ws 8.22.x: unbounded automatic pong replies (GHSA-37g9-w4hg-h9qr).
+  'ws@>=8.0.0 <8.23.0': ^8.23.1
 allowBuilds:
   '@prisma/engines': true
   # sentry-cli's postinstall only fetches a native binary for uploading
