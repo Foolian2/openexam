@@ -6,6 +6,8 @@ All notable changes to OpenExam are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.0.1] - 2026-12-03
+
 ### Fixed
 
 - Preserve queued answers through submission, reconnects, storage denial and
@@ -86,5 +88,6 @@ release.
 - Entries should describe user/operator-visible impact, not restate the commit message —
   "Added X so Y is now possible," not "refactored X."
 
-[Unreleased]: https://github.com/Foolian2/openexam/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/Foolian2/openexam/compare/v1.0.1...HEAD
+[1.0.1]: https://github.com/Foolian2/openexam/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/Foolian2/openexam/releases/tag/v1.0.0
