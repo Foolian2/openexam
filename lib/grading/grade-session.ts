@@ -48,27 +48,38 @@ async function gradeSession(
   db: Prisma.TransactionClient,
   sessionId: string
 ): Promise<void> {
+  // Separate, awaited reads rather than one findUnique with nested `include`s:
+  // Prisma 7's query interpreter loads sibling relations concurrently, and
+  // inside an interactive transaction they all share one pg connection, so
+  // they overlap as concurrent client.query() calls. pg 8 queues them with a
+  // DeprecationWarning; pg 9 removes that queueing. All four reads still run
+  // under the FOR UPDATE lock taken above, so they see one consistent state.
   const session = await db.examSession.findUnique({
     where: { id: sessionId },
-    include: {
-      answers: true,
-      grades: { select: { questionId: true, autoGraded: true } },
-      exam: { include: { questions: true } },
-    },
+    select: { examId: true },
   })
   if (!session) return
+  const answers = await db.answer.findMany({
+    where: { sessionId },
+    select: { questionId: true, content: true },
+  })
+  const grades = await db.grade.findMany({
+    where: { sessionId },
+    select: { questionId: true, autoGraded: true },
+  })
+  const questions = await db.question.findMany({
+    where: { examId: session.examId },
+  })
 
-  const answersByQuestion = new Map(
-    session.answers.map((a) => [a.questionId, a])
-  )
+  const answersByQuestion = new Map(answers.map((a) => [a.questionId, a]))
   const gradedByQuestion = new Map(
-    session.grades.map((g) => [g.questionId, g.autoGraded])
+    grades.map((g) => [g.questionId, g.autoGraded])
   )
 
   const toUpdate: GradeWrite[] = []
   const toCreate: GradeWrite[] = []
 
-  for (const question of session.exam.questions) {
+  for (const question of questions) {
     const answer = answersByQuestion.get(question.id)
     const result = autoGrade(
       question.type as QuestionType,
