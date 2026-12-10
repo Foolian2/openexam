@@ -12,7 +12,11 @@ import {
   PrivacyCheckboxField,
   SsoPrivacyNotice,
 } from "@/components/legal/privacy-acknowledgement"
-import { CapWidget } from "@/components/auth/cap-widget"
+import {
+  CAPTCHA_REQUIRED,
+  CaptchaPendingHint,
+  CapWidget,
+} from "@/components/auth/cap-widget"
 import { OrDivider } from "@/components/auth/or-divider"
 import { Input } from "@/components/ui/input"
 import {
@@ -48,6 +52,8 @@ export function RegisterForm({
   // it re-solves for a fresh token, instead of silently reusing a dead one
   // on retry (which otherwise surfaces as a confusing captcha error).
   const [capKey, setCapKey] = useState(0)
+  // Hold submit until the widget has a token (see CAPTCHA_REQUIRED).
+  const captchaPending = CAPTCHA_REQUIRED && !capToken
 
   const {
     control,
@@ -224,7 +230,14 @@ export function RegisterForm({
             />
           </FieldGroup>
           <CapWidget key={capKey} onSolve={setCapToken} />
-          <Button type="submit" className="w-full" disabled={isSubmitting}>
+          <Button
+            type="submit"
+            className="w-full"
+            disabled={isSubmitting || captchaPending}
+            aria-describedby={
+              captchaPending ? "register-captcha-pending" : undefined
+            }
+          >
             {isSubmitting ? (
               <>
                 <Spinner data-icon="inline-start" />
@@ -234,6 +247,9 @@ export function RegisterForm({
               "Registrieren"
             )}
           </Button>
+          {captchaPending && (
+            <CaptchaPendingHint id="register-captcha-pending" />
+          )}
         </form>
       </CardContent>
       <CardFooter className="flex justify-center text-sm text-muted-foreground">

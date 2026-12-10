@@ -10,7 +10,11 @@ import { signIn } from "@/lib/auth-client"
 import { loginSchema, type LoginInput } from "@/lib/validators/auth"
 import { MicrosoftSignInButton } from "@/components/auth/microsoft-signin-button"
 import { SsoPrivacyNotice } from "@/components/legal/privacy-acknowledgement"
-import { CapWidget } from "@/components/auth/cap-widget"
+import {
+  CAPTCHA_REQUIRED,
+  CaptchaPendingHint,
+  CapWidget,
+} from "@/components/auth/cap-widget"
 import { PasskeySignInButton } from "@/components/auth/passkey-signin-button"
 import { OrDivider } from "@/components/auth/or-divider"
 import { Input } from "@/components/ui/input"
@@ -56,6 +60,8 @@ export function LoginForm({
   // retry (which otherwise surfaces as a confusing captcha error, not a
   // wrong-password error).
   const [capKey, setCapKey] = useState(0)
+  // Hold submit until the widget has a token (see CAPTCHA_REQUIRED).
+  const captchaPending = CAPTCHA_REQUIRED && !capToken
 
   const {
     control,
@@ -177,7 +183,14 @@ export function LoginForm({
             </Field>
           </FieldGroup>
           <CapWidget key={capKey} onSolve={setCapToken} />
-          <Button type="submit" className="w-full" disabled={isSubmitting}>
+          <Button
+            type="submit"
+            className="w-full"
+            disabled={isSubmitting || captchaPending}
+            aria-describedby={
+              captchaPending ? "login-captcha-pending" : undefined
+            }
+          >
             {isSubmitting ? (
               <>
                 <Spinner data-icon="inline-start" />
@@ -187,6 +200,7 @@ export function LoginForm({
               "Anmelden"
             )}
           </Button>
+          {captchaPending && <CaptchaPendingHint id="login-captcha-pending" />}
         </form>
       </CardContent>
       <CardFooter className="flex flex-col gap-2 text-sm text-muted-foreground">

@@ -10,7 +10,11 @@ import {
   forgotPasswordSchema,
   type ForgotPasswordInput,
 } from "@/lib/validators/auth"
-import { CapWidget } from "@/components/auth/cap-widget"
+import {
+  CAPTCHA_REQUIRED,
+  CaptchaPendingHint,
+  CapWidget,
+} from "@/components/auth/cap-widget"
 import { Input } from "@/components/ui/input"
 import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
@@ -38,6 +42,8 @@ export function ForgotPasswordForm() {
   // Cap tokens are single-use; remount the widget after a failed attempt
   // (same reasoning as components/auth/login-form.tsx).
   const [capKey, setCapKey] = useState(0)
+  // Hold submit until the widget has a token (see CAPTCHA_REQUIRED).
+  const captchaPending = CAPTCHA_REQUIRED && !capToken
 
   const {
     control,
@@ -127,7 +133,14 @@ export function ForgotPasswordForm() {
                 </Field>
               </FieldGroup>
               <CapWidget key={capKey} onSolve={setCapToken} />
-              <Button type="submit" className="w-full" disabled={isSubmitting}>
+              <Button
+                type="submit"
+                className="w-full"
+                disabled={isSubmitting || captchaPending}
+                aria-describedby={
+                  captchaPending ? "forgot-password-captcha-pending" : undefined
+                }
+              >
                 {isSubmitting ? (
                   <>
                     <Spinner data-icon="inline-start" />
@@ -137,6 +150,9 @@ export function ForgotPasswordForm() {
                   "Link senden"
                 )}
               </Button>
+              {captchaPending && (
+                <CaptchaPendingHint id="forgot-password-captcha-pending" />
+              )}
             </form>
           </>
         )}
