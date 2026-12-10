@@ -31,6 +31,35 @@ declare module "react" {
 }
 
 /**
+ * Whether the auth forms must hold their submit button until the widget has
+ * produced a token. Without a token the request carries an empty
+ * `x-captcha-response` and the server rejects it with a 400, which users saw
+ * as a failed login when they clicked before solving the widget. Off when the
+ * widget is disabled or has no endpoint to solve against (the CI e2e build
+ * sets neither and turns the server check off with DISABLE_CAPTCHA), so a
+ * form there never waits for a token that cannot arrive.
+ */
+export const CAPTCHA_REQUIRED =
+  process.env.NEXT_PUBLIC_CAPTCHA_DISABLED !== "true" &&
+  Boolean(process.env.NEXT_PUBLIC_CAP_WIDGET_ENDPOINT)
+
+/**
+ * Shown under a submit button that CAPTCHA_REQUIRED is holding. A disabled
+ * button alone gives no reason why it does nothing; this says what to do.
+ */
+export function CaptchaPendingHint({ id }: { id: string }) {
+  return (
+    <p
+      id={id}
+      role="status"
+      className="text-center text-sm text-muted-foreground"
+    >
+      Bitte bestätigen Sie zuerst «Ich bin ein Mensch».
+    </p>
+  )
+}
+
+/**
  * Cap (trycap.dev) invisible proof-of-work widget. Renders nothing visible
  * on success — `onSolve` fires with the token to attach as the
  * `x-captcha-response` header on the next request. NEXT_PUBLIC_CAP_WIDGET_ENDPOINT
@@ -56,7 +85,8 @@ export function CapWidget({ onSolve }: { onSolve: (token: string) => void }) {
     return () => el.removeEventListener("solve", handleSolve)
   }, [onSolve, mounted])
 
-  if (!mounted || process.env.NEXT_PUBLIC_CAPTCHA_DISABLED === "true") return null
+  if (!mounted || process.env.NEXT_PUBLIC_CAPTCHA_DISABLED === "true")
+    return null
 
   return (
     <>

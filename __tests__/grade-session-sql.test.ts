@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 import { randomUUID } from "node:crypto"
 import { PrismaClient } from "@/generated/prisma/client"
 import { PrismaPg } from "@prisma/adapter-pg"
+import pg from "pg"
 const m = vi.hoisted(() => ({ client: undefined as unknown }))
 vi.mock("@/lib/prisma", () => ({
   get prisma() {
@@ -260,5 +261,34 @@ describe.skipIf(!url)("grading serialization against Postgres", () => {
       (await base.examSession.findUniqueOrThrow({ where: { id: sessionId } }))
         .needsRegrade
     ).toBe(true)
+  })
+
+  it("never overlaps queries on the grading transaction's pg connection", async () => {
+    // Every query of an interactive transaction runs on one pg client. pg 8
+    // queues a query sent while another is still queued on that client and
+    // emits a one-time DeprecationWarning (pg 9 removes the queueing). The
+    // warning fires once per process, so this test watches the condition
+    // itself, the same check pg makes, rather than the warning.
+    m.client = base
+    const original = pg.Client.prototype.query
+    let overlaps = 0
+    pg.Client.prototype.query = function (
+      this: pg.Client & { _queryQueue?: unknown[] },
+      ...args: unknown[]
+    ) {
+      if ((this._queryQueue?.length ?? 0) > 0) overlaps++
+      return (original as (...a: unknown[]) => unknown).apply(this, args)
+    } as typeof original
+    try {
+      await base.examSession.update({
+        where: { id: sessionId },
+        data: { needsRegrade: true },
+      })
+      const { autoGradeSession } = await import("@/lib/grading/grade-session")
+      await autoGradeSession(sessionId)
+    } finally {
+      pg.Client.prototype.query = original
+    }
+    expect(overlaps).toBe(0)
   })
 })

@@ -18,6 +18,14 @@ All notable changes to OpenExam are documented here. The format follows
   inside the running container, which still sees the previous
   `prometheus.yml`, so a broken new file passed and Prometheus was recreated
   into a crash loop.
+- Keep the submit button of the login, registration and forgot-password forms
+  disabled until the captcha is solved, with a hint saying to confirm «Ich bin
+  ein Mensch». Clicking earlier sent the request without a captcha token, which
+  the server rejected with a 400 that users saw as a failed login.
+- Stop automatic grading from sending overlapping queries on one database
+  connection. Its transaction loaded the session's answers, grades and
+  questions in parallel, which `pg` 8 tolerates with a deprecation warning and
+  `pg` 9 will refuse; they are now read one after another.
 
 ## [1.0.1] - 2026-12-03
 
