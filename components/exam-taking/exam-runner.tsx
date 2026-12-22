@@ -138,6 +138,12 @@ const STATUS_REQUEST_TIMEOUT_MS = 10_000
 // stacking the cohort back up.
 const STATUS_POLL_JITTER = 0.25
 
+// Whole seconds on the countdown; the deadline counts as reached once it
+// shows 0:00.
+function secondsLeft(endTimeMs: number, clockOffsetMs: number, nowMs: number) {
+  return Math.max(0, Math.floor((endTimeMs - (nowMs + clockOffsetMs)) / 1000))
+}
+
 // Theme chosen inside the exam menu is session-only. The exam runner pins the
 // pre-exam theme here (idempotent — the entry survives reloads and tab
 // closes); components/session-theme-restore.tsx consumes it on the next
@@ -194,6 +200,10 @@ export function ExamRunner({
 
   const timersRef = useRef<Record<string, ReturnType<typeof setTimeout>>>({})
   const [clockOffset, setClockOffset] = useState(0)
+  // The latest deadline and server clock offset, readable by a submission
+  // that is already running; see applyDeadline.
+  const deadlineRef = useRef<number | null>(null)
+  const clockOffsetRef = useRef(0)
   const autoSubmittedRef = useRef(false)
   const autoSubmitAttemptsRef = useRef(0)
   const autoSubmitRetryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
@@ -302,6 +312,48 @@ export function ExamRunner({
     }, AUTO_SUBMIT_RETRY_MS)
   }, [])
 
+  const deadlineReached = useCallback(
+    () =>
+      deadlineRef.current !== null &&
+      secondsLeft(deadlineRef.current, clockOffsetRef.current, Date.now()) ===
+        0,
+    []
+  )
+
+  // Every deadline the client learns of goes through here. While it lies ahead
+  // (a teacher's grant, or a corrected clock), whatever the old deadline
+  // started is void: the pending retry, the used-up attempts and the warnings.
+  const applyDeadline = useCallback(
+    (effectiveEndTime: string | null, serverNow?: string) => {
+      if (serverNow) {
+        const offset = new Date(serverNow).getTime() - Date.now()
+        clockOffsetRef.current = offset
+        setClockOffset(offset)
+      }
+      const end = effectiveEndTime ? new Date(effectiveEndTime).getTime() : null
+      deadlineRef.current = end
+      setState((s) =>
+        s && s.session.effectiveEndTime !== effectiveEndTime
+          ? { ...s, session: { ...s.session, effectiveEndTime } }
+          : s
+      )
+      if (deadlineReached()) return
+      if (autoSubmitRetryTimerRef.current) {
+        clearTimeout(autoSubmitRetryTimerRef.current)
+        autoSubmitRetryTimerRef.current = null
+      }
+      autoSubmittedRef.current = false
+      autoSubmitAttemptsRef.current = 0
+      const left =
+        end === null
+          ? Infinity
+          : secondsLeft(end, clockOffsetRef.current, Date.now())
+      if (left > 300) timeWarnedRef.current.five = false
+      if (left > 60) timeWarnedRef.current.one = false
+    },
+    [deadlineReached]
+  )
+
   function scrollToQuestion(questionId: string) {
     setConfirmOpen(false)
     questionRefs.current[questionId]?.scrollIntoView({
@@ -377,21 +429,9 @@ export function ExamRunner({
       [router, state]
     ),
     onTimerSync: useCallback(
-      (data: { effectiveEndTime: string | null; serverNow: string }) => {
-        setClockOffset(new Date(data.serverNow).getTime() - Date.now())
-        setState((s) =>
-          s
-            ? {
-                ...s,
-                session: {
-                  ...s.session,
-                  effectiveEndTime: data.effectiveEndTime,
-                },
-              }
-            : s
-        )
-      },
-      []
+      (data: { effectiveEndTime: string | null; serverNow: string }) =>
+        applyDeadline(data.effectiveEndTime, data.serverNow),
+      [applyDeadline]
     ),
     onSebAuthFailed: useCallback(() => setSebUnavailable(true), []),
   })
@@ -502,7 +542,7 @@ export function ExamRunner({
         }
         if (cancelled) return
         const s: SessionState = data
-        setClockOffset(new Date(s.serverNow).getTime() - Date.now())
+        applyDeadline(s.session.effectiveEndTime, s.serverNow)
         const restored: Record<string, AnswerContent> = {}
         for (const a of s.answers) {
           restored[a.questionId] = a.content
@@ -540,7 +580,7 @@ export function ExamRunner({
     return () => {
       cancelled = true
     }
-  }, [sessionId, examId, saveAnswer, saveSeq, router, sebReady])
+  }, [sessionId, examId, saveAnswer, saveSeq, router, sebReady, applyDeadline])
 
   // A replaced tab's record must not be replayed by the tab that owns the
   // session now: edits made here after the takeover would overwrite newer
@@ -601,6 +641,13 @@ export function ExamRunner({
           setReplaced(true)
           return
         }
+        // Reconcile the deadline from this authoritative REST read. The WS
+        // timer-sync push (onTimerSync above) is the fast path for a teacher
+        // extension, but it's best-effort — if the socket is down or the
+        // server's publish failed, this poll is what stops the countdown
+        // from auto-submitting against a stale deadline. Before the gates:
+        // time can be granted while the session is locked.
+        applyDeadline(data.session.effectiveEndTime)
         const gate = sessionGate(data.session.status, data.exam.status)
         if (gate === "LOCKED") {
           setSessionLocked(true)
@@ -613,17 +660,6 @@ export function ExamRunner({
           router.push(`/exam/${data.exam.id}/complete`)
           return
         }
-        // Reconcile the deadline from this authoritative REST read. The WS
-        // timer-sync push (onTimerSync above) is the fast path for a teacher
-        // extension, but it's best-effort — if the socket is down or the
-        // server's publish failed, this poll is what stops the countdown
-        // from auto-submitting against a stale deadline.
-        const newEndTime = data.session.effectiveEndTime
-        setState((s) =>
-          s && s.session.effectiveEndTime !== newEndTime
-            ? { ...s, session: { ...s.session, effectiveEndTime: newEndTime } }
-            : s
-        )
       } catch {
         // Transient network failure — next poll retries.
       } finally {
@@ -653,10 +689,21 @@ export function ExamRunner({
       clearTimeout(requestTimeout)
       activeRequest?.abort()
     }
-  }, [sessionId, router, socket.connected, sebReady, sessionLoaded, replaced])
+  }, [
+    sessionId,
+    router,
+    socket.connected,
+    sebReady,
+    sessionLoaded,
+    replaced,
+    applyDeadline,
+  ])
 
   const handleSubmit = useCallback(
     async (auto: boolean) => {
+      // Re-checked on every automatic attempt: the deadline may have moved
+      // since the countdown or the retry timer was armed.
+      if (auto && !deadlineReached()) return
       if (submitting) {
         // An armed auto-submit retry that lands while another submission is
         // in flight must not silently end the chain: its timer was already
@@ -698,6 +745,11 @@ export function ExamRunner({
         setSubmitting(false)
         return
       }
+      // ... and again after the drain, which can take a while.
+      if (auto && !deadlineReached()) {
+        setSubmitting(false)
+        return
+      }
 
       // Idempotency key for the submit, so a retry after a network failure
       // cannot create a second submission. Persisted so it survives a
@@ -735,16 +787,35 @@ export function ExamRunner({
         setSubmitting(false)
         return
       }
+      // The time was extended without this client hearing of it, or its clock
+      // is ahead. Adopt the server's deadline and carry on with the exam.
+      if (!result.ok && result.code === "DEADLINE_NOT_REACHED") {
+        const current = result.payload as {
+          effectiveEndTime: string
+          serverNow: string
+        }
+        applyDeadline(current.effectiveEndTime, current.serverNow)
+        // Still 0:00 after that would submit again at once: leave it to the
+        // bounded retry below.
+        if (!deadlineReached()) {
+          setSubmitting(false)
+          return
+        }
+      }
       if (!result.ok && !alreadySubmitted) {
         setSubmitError(result.message)
         setSubmitting(false)
-        if (auto) scheduleAutoSubmitRetry()
+        // Not if the deadline was extended while this attempt was in flight.
+        if (auto && deadlineReached()) scheduleAutoSubmitRetry()
         return
       }
       if (autoSubmitRetryTimerRef.current) {
         clearTimeout(autoSubmitRetryTimerRef.current)
         autoSubmitRetryTimerRef.current = null
       }
+      // A replaced tab's detached edits can't be delivered any more; don't
+      // leave them behind on a shared computer.
+      bufferRef.current?.discardDetached()
       // No blanket clearAll() here. flush() already dropped every entry it
       // delivered (discardIfMatch — removals are snapshot-scoped), so the
       // buffer now holds only saves that failed and answers typed while this
@@ -754,7 +825,16 @@ export function ExamRunner({
       // (the retry loop, a grace-window write) can still land them.
       if (state) router.push(`/exam/${state.exam.id}/complete`)
     },
-    [sessionId, state, submitting, router, saveAnswer, scheduleAutoSubmitRetry]
+    [
+      sessionId,
+      state,
+      submitting,
+      router,
+      saveAnswer,
+      scheduleAutoSubmitRetry,
+      applyDeadline,
+      deadlineReached,
+    ]
   )
 
   useEffect(() => {
@@ -1199,22 +1279,15 @@ function TimerBadge({
   onOneMinLeft: () => void
   onExpired: () => void
 }) {
-  const nowMs = useClock() + clockOffsetMs
-  const warnedFive = useRef(false)
-  const warnedOne = useRef(false)
+  const now = useClock()
+  const remaining = secondsLeft(endTimeMs, clockOffsetMs, now)
 
-  const remaining = Math.max(0, Math.floor((endTimeMs - nowMs) / 1000))
-
+  // The warning callbacks ignore repeats, until an extension re-arms them.
   useEffect(() => {
     if (remaining <= 60) {
-      if (remaining > 0 && !warnedOne.current) {
-        warnedOne.current = true
-        onOneMinLeft()
-      } else if (remaining === 0) {
-        onExpired()
-      }
-    } else if (remaining <= 300 && !warnedFive.current) {
-      warnedFive.current = true
+      if (remaining > 0) onOneMinLeft()
+      else onExpired()
+    } else if (remaining <= 300) {
       onFiveMinLeft()
     }
   }, [remaining, onFiveMinLeft, onOneMinLeft, onExpired])

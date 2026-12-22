@@ -54,6 +54,12 @@ export interface AnswerBuffer<T = unknown> {
   discard(questionId: string): void
   persistNow(): void
   clearAll(): void
+  /**
+   * For a confirmed submission: removes this session's detached records and
+   * replaced markers, which nothing can deliver any more. Base records stay.
+   * Does nothing in a replaced tab.
+   */
+  discardDetached(): void
   replay(load: (pending: Array<[string, T]>) => void): void
   /**
    * Flags this tab as replaced. From then on its edits persist under a
@@ -130,15 +136,17 @@ export function createAnswerBuffer<T = unknown>(
     try {
       const key = writeKeyOf()
       if (record.size === 0) options.storage.removeItem(key)
-      else
+      else {
+        // Never a detached record without its marker: storage may have been
+        // full when markReplaced() tried to write it.
+        if (replaced) options.storage.setItem(replacedKeyOf(), "1")
         options.storage.setItem(key, JSON.stringify(Object.fromEntries(record)))
+      }
       // The detached record is no substitute: the new owner can't adopt it.
       if (replaced) return
-      for (const adopted of adoptedKeys) {
-        options.storage.removeItem(adopted)
-        // Adopted a replaced tab's pre-takeover record; its marker goes too.
-        options.storage.removeItem(`${adopted}${REPLACED_SUFFIX}`)
-      }
+      // A replaced tab's marker stays: that tab may still be open and write
+      // its detached record later. Only its own reclaim lifts the marker.
+      for (const adopted of adoptedKeys) options.storage.removeItem(adopted)
       adoptedKeys = []
     } catch {
       // Storage full/unavailable — autosave via network still applies.
@@ -162,6 +170,19 @@ export function createAnswerBuffer<T = unknown>(
       // crashing the load.
     }
     return []
+  }
+
+  // Every stored key of this session, any tab's; needs key enumeration.
+  function sessionKeys(): string[] {
+    const { storage } = options
+    const keys: string[] = []
+    if (storage.key === undefined) return keys
+    for (let i = 0; i < (storage.length ?? 0); i++) {
+      const k = storage.key(i)
+      if (k !== null && (k === sessionKey || k.startsWith(`${sessionKey}:`)))
+        keys.push(k)
+    }
+    return keys
   }
 
   // Records of this session's other tabs that can be adopted: a tab that
@@ -202,12 +223,17 @@ export function createAnswerBuffer<T = unknown>(
     if (hydrated) return
     hydrated = true
     const orphans = orphanedKeys()
-    for (const orphan of orphans)
-      for (const [questionId, content] of readRecord(orphan))
+    // This tab's own edits are the newest local state and win, so its records
+    // are read last; after a reclaim the detached one is newer than the base.
+    const ownDetached = `${keyOf()}${DETACHED_SUFFIX}`
+    const sources = [
+      ...orphans.filter((k) => k !== ownDetached),
+      keyOf(),
+      ...orphans.filter((k) => k === ownDetached),
+    ]
+    for (const source of sources)
+      for (const [questionId, content] of readRecord(source))
         record.set(questionId, content)
-    // This tab's own edits are the newest local state and win.
-    for (const [questionId, content] of readRecord(keyOf()))
-      record.set(questionId, content)
     if (orphans.length === 0) return
     adoptedKeys = orphans
     persistNow()
@@ -320,22 +346,25 @@ export function createAnswerBuffer<T = unknown>(
       try {
         const { storage } = options
         if (storage.key !== undefined) {
-          const doomed: string[] = []
-          for (let i = 0; i < (storage.length ?? 0); i++) {
-            const k = storage.key(i)
-            if (
-              k !== null &&
-              (k === sessionKey || k.startsWith(`${sessionKey}:`))
-            )
-              doomed.push(k)
-          }
-          for (const k of doomed) storage.removeItem(k)
+          for (const k of sessionKeys()) storage.removeItem(k)
         } else {
           storage.removeItem(keyOf())
           storage.removeItem(replacedKeyOf())
         }
       } catch {
         // Nothing to clear.
+      }
+    },
+    discardDetached() {
+      if (replaced) return
+      try {
+        const keys = sessionKeys()
+        // Records first: a marker must not go while its record may remain.
+        for (const suffix of [DETACHED_SUFFIX, REPLACED_SUFFIX])
+          for (const k of keys)
+            if (k.endsWith(suffix)) options.storage.removeItem(k)
+      } catch {
+        // Storage unavailable — must not disturb the submission.
       }
     },
     replay(load: (pending: Array<[string, T]>) => void) {

@@ -33,6 +33,7 @@ it("scopes submission audit events to the exam so its teacher can see them", asy
   m.find.mockResolvedValue(row)
   m.transaction.mockImplementation(async (cb) =>
     cb({
+      $queryRaw: vi.fn().mockResolvedValue([{ now: new Date() }]),
       examSession: {
         findUnique: vi.fn().mockResolvedValue(row),
         updateMany: vi.fn().mockResolvedValue({ count: 1 }),
@@ -87,7 +88,10 @@ it("rejects a takeover between the first read and the submit update", async () =
       status: "IN_PROGRESS",
     })
   m.transaction.mockImplementation(async (cb) =>
-    cb({ examSession: { findUnique, updateMany } })
+    cb({
+      $queryRaw: vi.fn().mockResolvedValue([{ now: new Date() }]),
+      examSession: { findUnique, updateMany },
+    })
   )
   m.finalize.mockClear()
   const { POST } = await import("@/app/api/sessions/[id]/submit/route")

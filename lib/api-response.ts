@@ -32,6 +32,7 @@ export type ApiErrorCode =
   | "EMAIL_TAKEN"
   | "CAPTCHA_INVALID"
   | "SESSION_REPLACED"
+  | "DEADLINE_NOT_REACHED"
 
 export function apiError(
   code: ApiErrorCode,

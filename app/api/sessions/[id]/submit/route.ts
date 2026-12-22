@@ -7,7 +7,12 @@ import { Prisma } from "@/generated/prisma/client"
 import { getClientIp } from "@/lib/client-ip"
 import { rateLimit } from "@/lib/rate-limit"
 import { submitSessionSchema } from "@/lib/validators/session"
-import { isSubmitted, OPEN_STATUSES, submitKind } from "@/lib/session-state"
+import {
+  isSubmitted,
+  OPEN_STATUSES,
+  submitKind,
+  TIMEOUT_SUBMIT_SKEW_MS,
+} from "@/lib/session-state"
 import { verifySebAccess } from "@/lib/seb-guard"
 import {
   activeDeviceWhere,
@@ -25,6 +30,7 @@ import {
   rateLimited,
   sessionReplaced,
   validationError,
+  type ApiErrorCode,
 } from "@/lib/api-response"
 
 type Params = { params: Promise<{ id: string }> }
@@ -79,10 +85,18 @@ export async function POST(request: NextRequest, { params }: Params) {
     return sessionReplaced()
   }
 
-  let outcome: "submitted" | "replay"
+  let outcome:
+    "submitted" | "replay" | { effectiveEndTime: Date; serverNow: Date }
   let examId = ""
   try {
     outcome = await prisma.$transaction(async (tx) => {
+      // Lock the row before reading it or the clock. A concurrent extension
+      // is then seen, and ws-backend holds a share lock while it accepts an
+      // answer, so no accepted save can postdate submittedAt and be dropped
+      // at flush.
+      await tx.$queryRaw`
+        SELECT id FROM "ExamSession" WHERE id = ${id} FOR UPDATE
+      `
       const examSession = await tx.examSession.findUnique({ where: { id } })
       if (!examSession || examSession.userId !== session.user.id)
         throw new ApiError(404, "NOT_FOUND", "Sitzung nicht gefunden")
@@ -109,12 +123,21 @@ export async function POST(request: NextRequest, { params }: Params) {
         throw new ApiError(403, "FORBIDDEN", "Sitzung ist gesperrt")
       }
 
-      const now = new Date()
-      const kind = submitKind(
-        examSession.effectiveEndTime,
-        now,
-        reason === "timeout"
-      )
+      // The database clock, as naive UTC like every timestamp column.
+      const [{ now }] = await tx.$queryRaw<
+        Array<{ now: Date }>
+      >`SELECT clock_timestamp() AT TIME ZONE 'UTC' AS "now"`
+      const { effectiveEndTime } = examSession
+      // The client's countdown ran out, but the deadline has since moved (or
+      // its clock is ahead): refuse rather than cut the exam short.
+      if (
+        reason === "timeout" &&
+        effectiveEndTime !== null &&
+        effectiveEndTime.getTime() - now.getTime() > TIMEOUT_SUBMIT_SKEW_MS
+      ) {
+        return { effectiveEndTime, serverNow: now }
+      }
+      const kind = submitKind(effectiveEndTime, now, reason === "timeout")
       // Atomic status guard: plain reads don't lock the row, so two concurrent
       // submits could both pass the checks above. The status condition makes
       // only one of them win; the loser is treated as a replay/conflict.
@@ -161,6 +184,19 @@ export async function POST(request: NextRequest, { params }: Params) {
       return conflict("Prüfung wurde bereits abgegeben")
     }
     throw e
+  }
+
+  if (typeof outcome === "object") {
+    return NextResponse.json(
+      {
+        error: {
+          code: "DEADLINE_NOT_REACHED" satisfies ApiErrorCode,
+          message: "Die Prüfungszeit ist noch nicht abgelaufen.",
+        },
+        ...outcome,
+      },
+      { status: 409 }
+    )
   }
 
   if (outcome === "submitted" || outcome === "replay") {

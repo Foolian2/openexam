@@ -479,6 +479,123 @@ describe("tab-scoped records", () => {
     })
   })
 
+  it("never replays a replaced tab's detached record over the owner's answers", async () => {
+    const storage = new EnumerableStorage()
+    const replacedTab = bufferFor(storage, "tab-a")
+    replacedTab.enqueue("q1", text("stale"))
+    replacedTab.persistNow()
+    replacedTab.markReplaced()
+
+    // The owner adopts, saves and then writes a newer answer.
+    const owner = bufferFor(storage, "tab-b")
+    owner.replay(() => {})
+    owner.enqueue("q1", text("newest"))
+    await owner.flush(async () => true)
+
+    // Closing the replaced tab persists its still-unsaved answer.
+    replacedTab.persistNow()
+    expect(replayed(storage, "tab-b")).toEqual({})
+    // ... on every later load too, not only the first.
+    expect(replayed(storage, "tab-b")).toEqual({})
+
+    // Only the tab's own reclaim lifts the marker.
+    const reclaimed = bufferFor(storage, "tab-a")
+    reclaimed.clearReplaced()
+    expect(storage.getItem(`${STORAGE_KEY}:tab-a:replaced`)).toBeNull()
+  })
+
+  it("prefers a reclaimed tab's detached edit over its older record", () => {
+    const storage = new EnumerableStorage()
+    const replacedTab = bufferFor(storage, "tab-a")
+    replacedTab.enqueue("q1", text("half"))
+    replacedTab.persistNow()
+    // Typed while the save that reports the takeover was still in flight.
+    replacedTab.enqueue("q1", text("half, then finished"))
+    replacedTab.markReplaced()
+    replacedTab.persistNow()
+
+    const reclaimed = bufferFor(storage, "tab-a")
+    reclaimed.clearReplaced()
+    expect(replayed(storage, "tab-a")).toEqual({
+      q1: text("half, then finished"),
+    })
+  })
+
+  it("never writes detached edits without the replaced marker", () => {
+    const storage = new EnumerableStorage()
+    const replacedTab = bufferFor(storage, "tab-a")
+    const setItem = vi.spyOn(storage, "setItem").mockImplementation(() => {
+      throw new Error("QuotaExceededError")
+    })
+    replacedTab.markReplaced()
+    setItem.mockRestore()
+
+    // Space was freed again before the tab closed.
+    replacedTab.enqueue("q1", text("stale"))
+    replacedTab.persistNow()
+    expect(replayed(storage, "tab-b")).toEqual({})
+  })
+
+  // A replaced tab "tab-a" with an unsaved edit in each of its two records.
+  function replacedWithBothRecords(storage: EnumerableStorage) {
+    const replacedTab = bufferFor(storage, "tab-a")
+    replacedTab.enqueue("q1", text("pre-takeover"))
+    replacedTab.persistNow()
+    replacedTab.markReplaced()
+    replacedTab.enqueue("q2", text("post-takeover"))
+    replacedTab.persistNow()
+    return replacedTab
+  }
+
+  it("discards this session's detached records and markers, keeping base records", () => {
+    const storage = new EnumerableStorage()
+    replacedWithBothRecords(storage)
+    storage.setItem("openexam:pending:s10:x:detached", "{}")
+    storage.setItem("openexam:pending:s10:x:replaced", "1")
+
+    bufferFor(storage, "tab-b").discardDetached()
+
+    expect(storage.getItem(`${STORAGE_KEY}:tab-a:detached`)).toBeNull()
+    expect(storage.getItem(`${STORAGE_KEY}:tab-a:replaced`)).toBeNull()
+    expect(storage.read(`${STORAGE_KEY}:tab-a`)).toEqual({
+      q1: text("pre-takeover"),
+    })
+    expect(storage.getItem("openexam:pending:s10:x:detached")).not.toBeNull()
+    expect(storage.getItem("openexam:pending:s10:x:replaced")).not.toBeNull()
+  })
+
+  it("keeps a later detached write of the old tab unadoptable", () => {
+    const storage = new EnumerableStorage()
+    const replacedTab = replacedWithBothRecords(storage)
+    const owner = bufferFor(storage, "tab-b")
+    owner.discardDetached()
+    storage.removeItem(`${STORAGE_KEY}:tab-a`)
+
+    // The old tab is closed only now.
+    replacedTab.persistNow()
+    expect(storage.getItem(`${STORAGE_KEY}:tab-a:detached`)).not.toBeNull()
+    expect(replayed(storage, "tab-b")).toEqual({})
+  })
+
+  it("leaves those records alone when this tab is itself replaced", () => {
+    const storage = new EnumerableStorage()
+    const replacedTab = replacedWithBothRecords(storage)
+    replacedTab.discardDetached()
+    expect(storage.getItem(`${STORAGE_KEY}:tab-a:detached`)).not.toBeNull()
+    expect(storage.getItem(`${STORAGE_KEY}:tab-a:replaced`)).not.toBeNull()
+  })
+
+  it("does not throw when storage fails during that cleanup", () => {
+    const storage = new EnumerableStorage()
+    replacedWithBothRecords(storage)
+    vi.spyOn(storage, "removeItem").mockImplementation(() => {
+      throw new Error("SecurityError")
+    })
+    expect(() => bufferFor(storage, "tab-b").discardDetached()).not.toThrow()
+    // The marker stays as long as its detached record may.
+    expect(storage.getItem(`${STORAGE_KEY}:tab-a:replaced`)).not.toBeNull()
+  })
+
   it("adopts the record of a tab that is gone, own edits winning", () => {
     const storage = new EnumerableStorage()
     storage.setItem(
