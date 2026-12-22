@@ -29,6 +29,13 @@ All notable changes to OpenExam are documented here. The format follows
   questions in parallel, which `pg` 8 tolerates with a deprecation warning and
   `pg` 9 will refuse; they are now read one after another.
 
+### Security
+
+- Update dependencies with known vulnerabilities (vite, plist, mysql2, dompurify,
+  minimatch) and build ws-backend with Go 1.27.5 (excessive CPU use on many HTTP
+  trailers, GO-2026-7052). Also updates Next.js to 16.5, better-auth to 1.7.31 and the
+  other minor and patch releases. Generated `.seb` files are unchanged.
+
 ## [1.0.1] - 2026-12-03
 
 > **Upgrading from 1.0.0 needs manual steps.** This release is numbered as a

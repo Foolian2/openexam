@@ -12,7 +12,7 @@ import { createHash } from "node:crypto"
 
 // Accepts any plist-shaped value (string/number/boolean/Date/Buffer/array/
 // dict) at the type level; unsupported runtime values throw in
-// serializeValue. Kept loose so callers can pass a plist.PlistObject
+// serializeValue. Kept loose so callers can pass plist values
 // directly without a structural cast.
 type SebValue = unknown
 
