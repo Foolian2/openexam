@@ -3,6 +3,7 @@
 import { useState } from "react"
 import { Eye, EyeOff, Loader2 } from "lucide-react"
 import { apiMutateToast } from "@/lib/api-mutate-toast"
+import { isGradingFinished } from "@/lib/result-visibility"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import {
@@ -20,8 +21,10 @@ import {
 interface ResultsVisibilityControlProps {
   examId: string
   initialShowResults: boolean
-  /** Students only see released results once the exam is GRADED/ARCHIVED. */
+  /** Students only see released results once grading is finished. */
   examStatus: string
+  /** Tells an archived exam that was never graded from a graded one. */
+  statusBeforeArchive?: string | null
   onChange?: (showResults: boolean) => void
 }
 
@@ -31,17 +34,21 @@ interface ResultsVisibilityControlProps {
  * it requires confirmation; hiding again is the low-risk direction and
  * applies immediately.
  *
- * Releasing on a CLOSED exam is allowed but takes effect only once the exam is
- * marked as graded (the student dashboard and results page require
- * GRADED/ARCHIVED), so the texts say so instead of promising "ab sofort".
+ * Releasing before the exam is marked as graded (CLOSED, or archived while
+ * CLOSED) is allowed but takes effect only once it is (see
+ * lib/result-visibility), so the texts say so instead of promising "ab sofort".
  */
 export function ResultsVisibilityControl({
   examId,
   initialShowResults,
   examStatus,
+  statusBeforeArchive,
   onChange,
 }: ResultsVisibilityControlProps) {
-  const waitsForGrading = examStatus !== "GRADED" && examStatus !== "ARCHIVED"
+  const waitsForGrading = !isGradingFinished({
+    status: examStatus,
+    statusBeforeArchive,
+  })
   const [showResults, setShowResults] = useState(initialShowResults)
   const [isLoading, setIsLoading] = useState(false)
 

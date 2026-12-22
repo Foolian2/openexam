@@ -27,6 +27,7 @@ import {
 import { JoinExamForm } from "@/components/exam-taking/join-exam-form"
 import { Card, CardContent } from "@/components/ui/card"
 import { isOpen, isSubmitted, isWaiting } from "@/lib/session-state"
+import { areResultsVisible, isGradingFinished } from "@/lib/result-visibility"
 
 export const metadata: Metadata = {
   title: "Schüler-Dashboard — OpenExam",
@@ -104,6 +105,7 @@ export default async function StudentDashboardPage() {
           id: true,
           title: true,
           status: true,
+          statusBeforeArchive: true,
           showResults: true,
           questions: { select: { points: true } },
         },
@@ -123,14 +125,12 @@ export default async function StudentDashboardPage() {
     // Sum over all exam questions, not just graded ones —
     // otherwise a partially graded exam shows a misleading max.
     const max = s.exam.questions.reduce((sum, q) => sum + q.points, 0)
-    const isGraded =
-      s.grades.length > 0 &&
-      (s.exam.status === "GRADED" || s.exam.status === "ARCHIVED")
+    const isGraded = s.grades.length > 0 && isGradingFinished(s.exam)
     const resultState: ResultState = !isSubmitted(s.status)
       ? "pending"
       : !isGraded
         ? "grading"
-        : !s.exam.showResults
+        : !areResultsVisible(s.exam)
           ? "unpublished"
           : "visible"
     return {

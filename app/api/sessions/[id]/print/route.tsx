@@ -8,6 +8,7 @@ import { createAuditLog } from "@/lib/audit"
 import { StudentResultDocument } from "@/lib/pdf/exam-document"
 import { buildStudentPrintData } from "@/lib/pdf/builders"
 import { conflict, notFound } from "@/lib/api-response"
+import { areResultsVisible } from "@/lib/result-visibility"
 
 // @react-pdf/renderer needs Node built-ins (Buffer, stream), so the runtime
 // is pinned rather than left to inference.
@@ -25,8 +26,8 @@ function slugify(value: string): string {
 
 /**
  * Student's own-exam PDF: the exam with their answers filled in and their
- * result. Gated exactly like the results page (`showResults` + graded or
- * archived), so students can only download after grading.
+ * result. Gated exactly like the results page (`areResultsVisible`), so
+ * students can only download after grading.
  */
 export async function GET(request: NextRequest, { params }: Params) {
   const authed = await requireSession(request)
@@ -49,9 +50,7 @@ export async function GET(request: NextRequest, { params }: Params) {
   }
 
   const { exam } = examSession
-  const resultsVisible =
-    exam.showResults && (exam.status === "GRADED" || exam.status === "ARCHIVED")
-  if (!resultsVisible) {
+  if (!areResultsVisible(exam)) {
     return conflict("Ergebnisse sind noch nicht verfügbar")
   }
 
