@@ -16,10 +16,15 @@ import ExamCompletePage from "@/app/exam/[id]/complete/page"
 
 const KEY = "openexam:pending:s1:tab"
 
-beforeEach(() => localStorage.setItem(KEY, "{}"))
+beforeEach(() => {
+  // Node 26 defines its own localStorage global, undefined without a backing
+  // file, which hides happy-dom's.
+  vi.stubGlobal("localStorage", new Storage())
+  localStorage.setItem(KEY, "{}")
+})
 afterEach(() => {
   cleanup()
-  localStorage.clear()
+  vi.unstubAllGlobals()
 })
 
 async function renderPage(status: string) {
