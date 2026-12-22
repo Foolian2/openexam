@@ -544,15 +544,18 @@ export function ExamRunner({
         const s: SessionState = data
         applyDeadline(s.session.effectiveEndTime, s.serverNow)
         const restored: Record<string, AnswerContent> = {}
+        const savedSeqs = new Map<string, number>()
         for (const a of s.answers) {
           restored[a.questionId] = a.content
           saveSeq.observe(a.clientSeq)
+          if (typeof a.clientSeq === "number")
+            savedSeqs.set(a.questionId, a.clientSeq)
         }
         bufferRef.current?.replay((pending) => {
           // Pending answers buffered before a crash/reload win over the
-          // server's copy — the buffer's copy is the newer local state.
+          // server's copy, unless that one was saved after the edit.
           for (const [qId, content] of pending) restored[qId] = content
-        })
+        }, savedSeqs)
         setAnswers(restored)
         setBookmarkedQuestionIds(new Set(s.bookmarkedQuestionIds))
         setState(s)
@@ -822,7 +825,8 @@ export function ExamRunner({
       // submission was in flight. Those exist nowhere durable yet: clearing
       // them is exactly what used to destroy the answers that failed to
       // save. They stay buffered and persisted so a later delivery attempt
-      // (the retry loop, a grace-window write) can still land them.
+      // (the retry loop) can still land them; the completion page removes
+      // them once the server reports the session as submitted.
       if (state) router.push(`/exam/${state.exam.id}/complete`)
     },
     [
@@ -896,13 +900,13 @@ export function ExamRunner({
     (questionId: string, content: AnswerContent) => {
       setAnswers((a) => ({ ...a, [questionId]: content }))
       setSaveStates((s) => ({ ...s, [questionId]: "dirty" }))
-      bufferRef.current?.enqueue(questionId, content)
+      bufferRef.current?.enqueue(questionId, content, saveSeq.next())
       clearTimeout(timersRef.current[questionId])
       timersRef.current[questionId] = setTimeout(() => {
         void saveAnswer(questionId, content)
       }, AUTOSAVE_DEBOUNCE_MS)
     },
-    [saveAnswer]
+    [saveAnswer, saveSeq]
   )
 
   const setBookmark = useCallback(
@@ -1510,7 +1514,9 @@ function ReplacedScreen({
           Hier können keine Antworten mehr gespeichert werden. Die Lehrperson
           wurde informiert. Wenn Sie selbst das Gerät gewechselt haben, arbeiten
           Sie dort weiter. Wenn Sie hier weiterarbeiten, werden Eingaben aus
-          diesem Fenster, die noch nicht gespeichert waren, übernommen.
+          diesem Fenster, die noch nicht gespeichert waren, übernommen. Haben
+          Sie eine Frage inzwischen anderswo neu beantwortet, bleibt die neuere
+          Antwort erhalten.
         </p>
         <div className="flex flex-wrap items-center justify-center gap-2">
           <Button ref={reclaimRef} disabled={reclaiming} onClick={onReclaim}>

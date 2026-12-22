@@ -351,8 +351,57 @@ it("persists the pending buffer on unmount before tearing it down", async () => 
   // record is scoped to this tab (openexam:pending:<session>:<tab>).
   const key = [...store.keys()].find((k) => k.startsWith("openexam:pending:s:"))
   expect(JSON.parse((key && store.get(key)) ?? "null")).toEqual({
-    q: { type: "FREE_TEXT", text: "Typed late" },
+    q: {
+      type: "FREE_TEXT",
+      text: "Typed late",
+      editSeq: expect.any(Number),
+    },
   })
+})
+
+it.each([
+  ["keeps the server's newer answer", 1, "improved elsewhere"],
+  ["restores an edit the server never got", -1, "typed here"],
+])("%s when a tab is opened again", async (_name, offset, shown) => {
+  const store = new Map<string, string>()
+  const storage = {
+    getItem: (k: string) => store.get(k) ?? null,
+    setItem: (k: string, v: string) => void store.set(k, v),
+    removeItem: (k: string) => void store.delete(k),
+  }
+  await setup(false, storage)
+  typeAnswer("typed here")
+  cleanup()
+  const key = [...store.keys()].find((k) => k.startsWith("openexam:pending:s:"))
+  const record = JSON.parse(store.get(key!)!)
+  const body = await (await m.fetch()).json()
+
+  m.sendAnswer.mockClear()
+  m.fetch.mockResolvedValue({
+    ok: true,
+    json: async () => ({
+      ...body,
+      answers: [
+        {
+          questionId: "q",
+          content: { type: "FREE_TEXT", text: "improved elsewhere" },
+          clientSeq: record.q.editSeq + offset,
+        },
+      ],
+    }),
+  })
+  await act(async () => {
+    render(
+      <TooltipProvider>
+        <ExamRunner sessionId="s" examId="e" sebRequired={false} />
+      </TooltipProvider>
+    )
+  })
+
+  expect(screen.getByLabelText<HTMLTextAreaElement>("answer").value).toBe(shown)
+  expect(m.sendAnswer.mock.calls.map(([, content]) => content)).toEqual(
+    offset > 0 ? [] : [{ type: "FREE_TEXT", text: "typed here" }]
+  )
 })
 
 it("retries automatic submission after ten seconds without user interaction", async () => {

@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import {
   createAnswerBuffer,
+  clearSessionAnswers,
   createLocalAnswerBuffer,
   type AnswerBufferStorage,
 } from "@/lib/answer-buffer"
@@ -564,17 +565,86 @@ describe("tab-scoped records", () => {
     expect(storage.getItem("openexam:pending:s10:x:replaced")).not.toBeNull()
   })
 
-  it("keeps a later detached write of the old tab unadoptable", () => {
+  it("writes nothing when the old tab is closed only after the submission", () => {
     const storage = new EnumerableStorage()
     const replacedTab = replacedWithBothRecords(storage)
-    const owner = bufferFor(storage, "tab-b")
-    owner.discardDetached()
-    storage.removeItem(`${STORAGE_KEY}:tab-a`)
+    bufferFor(storage, "tab-b").clearAll()
 
-    // The old tab is closed only now.
     replacedTab.persistNow()
-    expect(storage.getItem(`${STORAGE_KEY}:tab-a:detached`)).not.toBeNull()
-    expect(replayed(storage, "tab-b")).toEqual({})
+    expect([...storage.keys]).toEqual([])
+  })
+
+  it("keeps stored answers when the page goes away before they were loaded", () => {
+    const storage = new EnumerableStorage()
+    replacedWithBothRecords(storage)
+    const before = [...storage.keys].map((k) => [k, storage.getItem(k)])
+
+    // The claim or the load failed, or the page was reloaded meanwhile.
+    bufferFor(storage, "tab-a").persistNow()
+    const stillReplaced = bufferFor(storage, "tab-a")
+    stillReplaced.markReplaced()
+    stillReplaced.persistNow()
+
+    expect([...storage.keys].map((k) => [k, storage.getItem(k)])).toEqual(
+      before
+    )
+  })
+
+  it("drops a pending edit older than the answer the server holds", () => {
+    const storage = new EnumerableStorage()
+    const tab = bufferFor(storage, "tab-a")
+    tab.enqueue("older", text("a"), 100)
+    tab.enqueue("newer", text("b"), 300)
+    tab.enqueue("unsaved", text("c"), 100)
+    tab.enqueue("unordered", text("d"))
+    tab.persistNow()
+
+    const reloaded = bufferFor(storage, "tab-a")
+    let pending: Array<[string, unknown]> = []
+    reloaded.replay(
+      (p) => (pending = p),
+      new Map([
+        ["older", 200],
+        ["newer", 200],
+        ["unordered", 200],
+      ])
+    )
+    // Exactly the content that was typed: the order is not part of it.
+    expect(Object.fromEntries(pending)).toEqual({
+      newer: text("b"),
+      unsaved: text("c"),
+      unordered: text("d"),
+    })
+    expect(
+      Object.keys(storage.read(`${STORAGE_KEY}:tab-a`) as object)
+    ).not.toContain("older")
+  })
+
+  it("prefers another tab's later edit over this tab's own older one", () => {
+    const storage = new EnumerableStorage()
+    const own = bufferFor(storage, "tab-a")
+    own.enqueue("q1", text("old"), 100)
+    own.enqueue("q2", text("own is newer"), 300)
+    own.persistNow()
+    const other = bufferFor(storage, "tab-b")
+    other.enqueue("q1", text("improved"), 200)
+    other.enqueue("q2", text("older"), 200)
+    other.persistNow()
+
+    expect(replayed(storage, "tab-a")).toEqual({
+      q1: text("improved"),
+      q2: text("own is newer"),
+    })
+  })
+
+  it("clearSessionAnswers removes only that session's records", () => {
+    const storage = new EnumerableStorage()
+    replacedWithBothRecords(storage)
+    storage.setItem("openexam:pending:s10:x", "{}")
+    vi.stubGlobal("localStorage", storage)
+    clearSessionAnswers("s1")
+    vi.unstubAllGlobals()
+    expect([...storage.keys]).toEqual(["openexam:pending:s10:x"])
   })
 
   it("leaves those records alone when this tab is itself replaced", () => {

@@ -186,7 +186,7 @@ update() { # update <deploy.sh exit code>
   printf '#!/usr/bin/env bash\nexit %s\n' "$1" >"$fx/scripts/deploy.sh"
   printf '#!/usr/bin/env bash\necho "rollback $*" >>"$STUB/calls"\n' >"$fx/scripts/rollback.sh"
   chmod +x "$fx/scripts/deploy.sh" "$fx/scripts/rollback.sh"
-  v4=$(commit stubs)
+  commit stubs >/dev/null
   git init -q --bare "$fx.origin"
   g remote add origin "$fx.origin"
   g -c push.negotiate=false push -q origin HEAD

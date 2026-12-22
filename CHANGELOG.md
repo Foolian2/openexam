@@ -18,7 +18,11 @@ All notable changes to OpenExam are documented here. The format follows
   answer that was acknowledged just before the exam closed.
 - Do not auto-submit an exam whose time was extended after a failed automatic
   submission, and refuse a timeout submission before the stored deadline.
-- Never replay a replaced tab's old answers over newer ones.
+- Never replay a replaced tab's old answers over newer ones, also when that tab
+  takes the exam back.
+- Keep unsaved answers when the exam page fails to load or is reloaded while
+  loading, and remove leftover answers from the browser once an exam is
+  submitted, also when the teacher closes it.
 - Answer the clicked question when a duplicated single-choice question is in
   the same exam, let students confirm an ordering or matching that needs no
   change, and allow copy and paste inside code answers.
