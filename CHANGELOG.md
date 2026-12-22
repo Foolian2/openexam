@@ -6,6 +6,8 @@ All notable changes to OpenExam are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-22
+
 > **After upgrading:** re-run `scripts/setup-monitoring.sh` if you use the
 > monitoring profile (it moves two cron logs out of `/var/log`), and deploy
 > between exams: with encrypted SFTP backups Postgres is recreated. Exams
@@ -186,6 +188,7 @@ release.
 - Entries should describe user/operator-visible impact, not restate the commit message —
   "Added X so Y is now possible," not "refactored X."
 
-[Unreleased]: https://github.com/Foolian2/openexam/compare/v1.0.1...HEAD
+[Unreleased]: https://github.com/Foolian2/openexam/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/Foolian2/openexam/compare/v1.0.1...v1.1.0
 [1.0.1]: https://github.com/Foolian2/openexam/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/Foolian2/openexam/releases/tag/v1.0.0

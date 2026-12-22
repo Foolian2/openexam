@@ -1,6 +1,6 @@
 {
   "name": "openexam",
-  "version": "1.0.1",
+  "version": "1.1.0",
   "type": "module",
   "private": true,
   "packageManager": "pnpm@12.3.4",
