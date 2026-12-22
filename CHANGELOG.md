@@ -16,6 +16,12 @@ All notable changes to OpenExam are documented here. The format follows
 - Teacher registration gives up on an unresponsive Cap after 5 seconds and
   rejects the attempt instead of hanging.
 
+### Security
+
+- Build ws-backend with Go 1.27.5 (net/http HTTP/2, GO-2026-7052), and update
+  plist to 5.2.2 (generates the `.seb` files; output unchanged), dompurify,
+  mysql2 and vite to clear new audit advisories.
+
 ### Fixed
 
 - Stop `deploy.sh` from paging a false critical `ContainerDown` for a web

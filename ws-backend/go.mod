@@ -2,7 +2,7 @@ module openexam/ws-backend
 
 go 1.26.0
 
-toolchain go1.27.4
+toolchain go1.27.5
 
 require (
 	github.com/alicebob/miniredis/v2 v2.41.0

@@ -4,7 +4,7 @@ overrides:
   # 3.x so the direct nanoid@6 dependency is unaffected.
   'nanoid@>=3.0.0 <3.3.17': ^3.3.17
   hono: ^4.12.25
-  dompurify: ^3.4.16
+  dompurify: ^3.5.2
   # Floors track the patched version of whatever advisory forced the pin —
   # bump the floor, don't just widen the range, or the lockfile keeps
   # resolving vulnerable releases (GHSA-7p8r-x3mc-p8w7, -mwp4-54f8-5fhr,
@@ -19,8 +19,8 @@ overrides:
   js-yaml: ^4.3.1
   # Reached only through prisma's optional MySQL driver, which this
   # Postgres-only deployment never loads — but it is in the prod tree,
-  # so the audit gate sees it (GHSA-3f6p-5ww8-9rcr).
-  mysql2: ^3.22.0
+  # so the audit gate sees it (GHSA-3f6p-5ww8-9rcr, -f763-mv98-7rv9).
+  mysql2: ^3.25.0
   qs: ^6.15.2
   # Reached only through plist (.seb config generation), whose own ^0.8.8
   # range still resolves the vulnerable releases. Scoped to the 0.8.x line
@@ -63,6 +63,10 @@ overrides:
   # Reached through better-auth's vitest peer (happy-dom), which still
   # resolves ws 8.22.x: unbounded automatic pong replies (GHSA-37g9-w4hg-h9qr).
   'ws@>=8.0.0 <8.23.0': ^8.23.1
+  # Reached through @sentry/nextjs>@sentry/cloudflare, which this deployment
+  # never runs, but it is in the prod tree, so the audit gate sees it
+  # (GHSA-p4f5-76q4-ffq7, critical: dev-server RCE). Same major.
+  'vite@>=8.3.0 <8.3.7': ^8.3.7
 allowBuilds:
   '@prisma/engines': true
   # sentry-cli's postinstall only fetches a native binary for uploading

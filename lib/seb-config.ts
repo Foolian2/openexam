@@ -1,4 +1,4 @@
-import plist from "plist"
+import * as plist from "plist"
 import { gzipSync } from "zlib"
 import { createHash, randomBytes } from "node:crypto"
 import { computeConfigKey } from "@/lib/seb-key"
@@ -132,7 +132,7 @@ export function buildSebSettings(
   exam: SebExamInput,
   baseUrl: string,
   env: Record<string, string | undefined> = process.env
-): plist.PlistObject {
+): Record<string, plist.PlistValue> {
   const { protocol, host } = new URL(baseUrl)
   const allowedVersions = sebAllowedVersionsFromEnv(env)
   const lockdownHardening: Record<string, boolean | number> = {

@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto"
 import { gunzipSync } from "node:zlib"
-import plist from "plist"
+import * as plist from "plist"
 import stringFixtures from "@/testdata/seb-config-key-strings.json"
 import { describe, expect, it } from "vitest"
 import { computeConfigKey, configKeyTokenForUrl } from "@/lib/seb-key"
