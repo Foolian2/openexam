@@ -3,6 +3,7 @@ import { Text, View } from "@react-pdf/renderer"
 import type { PdfQuestionData } from "./types"
 import { pdfStyles, pdfColors } from "./styles"
 import { TemplateText } from "./question"
+import { keepTogether } from "./layout"
 import type { QuestionConfig } from "@/lib/types/questions"
 
 /**
@@ -125,7 +126,10 @@ export function PdfSolution({ q }: { q: PdfQuestionData }) {
   }
 
   return (
-    <View wrap={false} style={{ marginTop: 6, marginLeft: 10 }}>
+    <View
+      wrap={!keepTogether(q.solution)}
+      style={{ marginTop: 6, marginLeft: 10 }}
+    >
       <Text
         style={[
           pdfStyles.answerLabel,

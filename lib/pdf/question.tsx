@@ -1,6 +1,7 @@
 import React from "react"
 import { Text, View } from "@react-pdf/renderer"
 import { pdfStyles, pdfColors } from "./styles"
+import { keepTogether } from "./layout"
 import type { QuestionType } from "@/lib/validators/question"
 import type { MCConfig, StudentQuestionConfig } from "@/lib/types/questions"
 
@@ -59,7 +60,13 @@ function OptionList({ config }: { config: MCConfig }) {
   )
 }
 
-function MatchingColumns({ config }: { config: unknown }) {
+function MatchingColumns({
+  config,
+  stacked,
+}: {
+  config: unknown
+  stacked: boolean
+}) {
   // Sanitized shape: decoupled left/right columns with opaque right ids.
   const sanitized = config as {
     left?: { id: string; text: string }[]
@@ -78,7 +85,14 @@ function MatchingColumns({ config }: { config: unknown }) {
     []
 
   return (
-    <View style={{ flexDirection: "row", gap: 24, marginBottom: 4 }}>
+    <View
+      // react-pdf overprints side-by-side columns that run over a page.
+      style={{
+        flexDirection: stacked ? "column" : "row",
+        gap: stacked ? 6 : 24,
+        marginBottom: 4,
+      }}
+    >
       <View style={{ flexGrow: 1 }}>
         {left.map((item, i) => (
           <Text
@@ -116,6 +130,7 @@ export function PdfQuestion({
   }
 }) {
   let body: React.ReactNode = null
+  const splittable = !keepTogether(q.title, q.config)
 
   // The config column is validated on write, so it is trusted here; this
   // pairs it with its type so each case below gets the right config shape.
@@ -128,7 +143,7 @@ export function PdfQuestion({
       body = <TemplateText template={sq.config.template ?? ""} />
       break
     case "MATCHING":
-      body = <MatchingColumns config={sq.config} />
+      body = <MatchingColumns config={sq.config} stacked={splittable} />
       break
     case "CODE": {
       const c = sq.config
@@ -208,8 +223,9 @@ export function PdfQuestion({
   }
 
   return (
-    <View wrap={false}>
-      <View style={pdfStyles.questionHeader}>
+    <View wrap={splittable}>
+      {/* The heading does not stay behind alone at the foot of a page. */}
+      <View style={pdfStyles.questionHeader} minPresenceAhead={40}>
         <Text style={pdfStyles.questionTitle}>
           {q.index}. {q.title}
         </Text>
