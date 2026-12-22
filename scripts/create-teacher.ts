@@ -31,6 +31,7 @@
  */
 import { pathToFileURL } from "node:url"
 import { z } from "zod"
+import { SESSION_MAX_AGE_SECONDS } from "@/lib/storage-keys"
 
 export const MIN_PASSWORD_LENGTH = 12
 // better-auth's default maxPasswordLength; a longer one could never sign in.
@@ -140,31 +141,44 @@ export type CreateTeacherResult =
   | "password-reset-sessions-kept"
 
 /**
- * better-auth reads a session from Redis before Postgres, so deleting the rows
- * alone leaves old cookies working. Returns false if any may have survived.
+ * Ends every session opened before now. The transaction deleted the rows it
+ * saw, but better-auth reads a session from Redis before Postgres, and a
+ * sign-in with the old password may have finished while it ran. better-auth's
+ * own "revoked before" mark makes it refuse all of those, listed or not; the
+ * second delete does the same for ws-backend, which reads only Postgres.
+ *
+ * Call after the commit. Returns false if a session may have survived.
  */
-async function purgeSessions(
+async function endOlderSessions(
   userId: string,
   deletedTokens: string[]
 ): Promise<boolean> {
+  const { prisma } = await import("@/lib/prisma")
   const { redis } = await import("@/lib/redis")
   const { purgeSessionRedisKeys } = await import("@/lib/session-revocation")
   // main() reports the failure; without a listener ioredis prints every retry.
   redis.on("error", () => {})
   try {
-    // better-auth's own token list too: a rerun after a failed purge has no
-    // rows left to take tokens from.
-    let listed: string[] = []
-    let listRead = true
+    const now = new Date()
+    await prisma.session.deleteMany({
+      where: { userId, createdAt: { lt: now } },
+    })
+    let marked = true
     try {
-      const raw = await redis.get(`active-sessions-${userId}`)
-      const entries: { token: string }[] = JSON.parse(raw ?? "[]")
-      listed = entries.map((entry) => entry.token)
+      // Key names as in better-auth's internal adapter; checked against the
+      // real one in __tests__/create-teacher.test.ts.
+      await redis.set(
+        `revoked-sessions-before-${userId}`,
+        String(now.getTime()),
+        "EX",
+        SESSION_MAX_AGE_SECONDS
+      )
+      await redis.del(`active-sessions-${userId}`)
     } catch {
-      listRead = false
+      marked = false
     }
-    const tokens = [...new Set([...deletedTokens, ...listed])]
-    return (await purgeSessionRedisKeys(tokens)) === 0 && listRead
+    // The mark already ends these; without them no session data stays behind.
+    return (await purgeSessionRedisKeys(deletedTokens)) === 0 && marked
   } finally {
     // An open connection would keep the script running.
     redis.disconnect()
@@ -216,10 +230,18 @@ export async function createTeacher(
         where: { id: existing.id },
         data: { emailVerified: true },
       })
+      await tx.auditLog.create({
+        data: {
+          action: "PASSWORD_RESET_COMPLETED",
+          entityType: "User",
+          entityId: existing.id,
+          metadata: { via: "create-teacher" },
+        },
+      })
       // Sign out everywhere: whoever knew the old password keeps no session.
       return revokeUserSessionsInTx(tx, existing.id)
     })
-    return (await purgeSessions(existing.id, tokens))
+    return (await endOlderSessions(existing.id, tokens))
       ? "password-reset"
       : "password-reset-sessions-kept"
   }
@@ -241,6 +263,14 @@ export async function createTeacher(
         accountId: user.id,
         providerId: "credential",
         password,
+      },
+    })
+    await tx.auditLog.create({
+      data: {
+        action: "USER_CREATED",
+        entityType: "User",
+        entityId: user.id,
+        metadata: { via: "create-teacher", role: options.role },
       },
     })
   })

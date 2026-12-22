@@ -20,14 +20,20 @@ vi.mock("@/lib/finalize-session", () => ({
 
 const ID = "c000000000000000000000010"
 
-/** Raw queries of the close transaction: session locks, clock, claim. */
+/** Raw queries of the close transaction; the claim returns `claimed`. */
 function closeQueries(claimed: { id: string }[]) {
-  return vi
-    .fn()
-    .mockResolvedValueOnce([])
-    .mockResolvedValueOnce([{ closedAt: new Date("2026-10-08T12:00:00Z") }])
-    .mockResolvedValueOnce(claimed)
+  return vi.fn(async ({ text }: { text: string; values: unknown[] }) => {
+    if (text.includes("clock_timestamp")) {
+      return [{ now: new Date("2026-10-08T12:00:00Z") }]
+    }
+    return text.includes('UPDATE "ExamSession"') ? claimed : []
+  })
 }
+
+const claimQuery = (queries: ReturnType<typeof closeQueries>) =>
+  queries.mock.calls.find(([{ text }]) =>
+    text.includes('UPDATE "ExamSession"')
+  )![0]
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -47,9 +53,7 @@ describe("POST /api/exams/[id]/close force-submits LOCKED sessions too", () => {
   it("selects IN_PROGRESS and LOCKED and finalizes them (no orphaned LOCKED)", async () => {
     const txExam = {
       updateMany: vi.fn().mockResolvedValue({ count: 1 }),
-      findUniqueOrThrow: vi
-        .fn()
-        .mockResolvedValue({ id: ID, status: "CLOSED" }),
+      update: vi.fn().mockResolvedValue({ id: ID, status: "CLOSED" }),
     }
     const claimSessions = closeQueries([
       { id: "s-inprogress" },
@@ -73,10 +77,9 @@ describe("POST /api/exams/[id]/close force-submits LOCKED sessions too", () => {
 
     // The atomic UPDATE ... RETURNING claims both active and locked rows;
     // only returned rows are handed to finalization.
-    expect(claimSessions).toHaveBeenCalledTimes(3)
-    const claimQuery = claimSessions.mock.calls[2][0]
-    expect(claimQuery.text).toContain('RETURNING "id"')
-    expect(claimQuery.values).toEqual(
+    const claim = claimQuery(claimSessions)
+    expect(claim.text).toContain('RETURNING "id"')
+    expect(claim.values).toEqual(
       expect.arrayContaining(["IN_PROGRESS", "LOCKED"])
     )
     expect(finalizeMock.finalizeSession).toHaveBeenCalledWith(
@@ -91,7 +94,7 @@ describe("POST /api/exams/[id]/close force-submits LOCKED sessions too", () => {
       fn({
         exam: {
           updateMany: vi.fn().mockResolvedValue({ count: 1 }),
-          findUniqueOrThrow: vi.fn().mockResolvedValue({ id: ID }),
+          update: vi.fn().mockResolvedValue({ id: ID }),
         },
         auditLog: prismaMock.auditLog,
         $queryRaw: claimSessions,
@@ -113,7 +116,7 @@ describe("POST /api/exams/[id]/close force-submits LOCKED sessions too", () => {
     const res = await POST(req, { params: Promise.resolve({ id: ID }) })
     expect(res.status).toBe(200)
 
-    expect(claimSessions.mock.calls[2][0].text).toContain(
+    expect(claimQuery(claimSessions).text).toContain(
       '"deadlineFinalizationPending" = true'
     )
     expect(order).toEqual(["finalize", "clear"])
@@ -128,7 +131,7 @@ describe("POST /api/exams/[id]/close force-submits LOCKED sessions too", () => {
       fn({
         exam: {
           updateMany: vi.fn().mockResolvedValue({ count: 1 }),
-          findUniqueOrThrow: vi.fn().mockResolvedValue({ id: ID }),
+          update: vi.fn().mockResolvedValue({ id: ID }),
         },
         auditLog: prismaMock.auditLog,
         $queryRaw: closeQueries([{ id: "s1" }]),
@@ -166,7 +169,7 @@ describe("POST /api/exams/[id]/close force-submits LOCKED sessions too", () => {
       fn({
         exam: {
           updateMany: vi.fn().mockResolvedValue({ count: 1 }),
-          findUniqueOrThrow: vi.fn().mockResolvedValue({ id: ID }),
+          update: vi.fn().mockResolvedValue({ id: ID }),
         },
         auditLog: {
           createMany: vi.fn().mockRejectedValue(new Error("audit unavailable")),

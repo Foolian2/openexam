@@ -36,6 +36,7 @@ while [ $# -gt 0 ]; do
       case "$2" in
         *d) minutes=$((${2%d} * 1440)) ;;
         *h) minutes=$((${2%h} * 60)) ;;
+        *Z) minutes=$((($(date +%s) - $(date -d "$2" +%s)) / 60)); echo "$cmd $2" >>"$STUB_CALLS" ;;
       esac
       if [ "$1" = --min-age ]; then age=(-mmin "+$minutes"); else age=(-mmin "-$minutes"); fi
       shift ;;
@@ -106,6 +107,10 @@ check "healthy: succeeds" test "$rc" = 0
 check "healthy: new dump copied" has new
 check "healthy: expired dump pruned" not has expired
 check "healthy: recent dump kept" has recent
+
+cutoffs() { sed -n "s/^$1 //p" "$fx/calls"; }
+check "healthy: checked and pruned by the same cutoff" \
+  test -n "$(cutoffs lsf)" -a "$(cutoffs lsf)" = "$(cutoffs delete)"
 
 new_install
 remote_dump '45 days' older

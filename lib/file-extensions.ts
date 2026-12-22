@@ -1,3 +1,5 @@
+import { FILE_EXTENSION_PATTERN } from "@/lib/answer-file-key"
+
 /**
  * The allowedExtensions of a FILE_UPLOAD question. The schema stores them
  * normalised, but older rows can say "PDF", "pdf" or ".pdf, docx", so every
@@ -15,10 +17,10 @@ export function normalizeExtensions(entries: readonly string[]): string[] {
 }
 
 /**
- * A normalised entry that a file name can end with: ".pdf", ".tar.gz". Each
- * part follows FILE_EXTENSION_RE, which the upload route applies to the last.
+ * A normalised entry that a file name can end with: ".pdf", ".tar.gz". The
+ * upload route applies the same rule (FILE_EXTENSION_RE) to the last part.
  */
-export const ALLOWED_EXTENSION_RE = /^(\.[a-z0-9]{1,16})+$/
+export const ALLOWED_EXTENSION_RE = new RegExp(`^(${FILE_EXTENSION_PATTERN})+$`)
 
 export function invalidExtensionMessage(ext: string): string {
   return `«${ext}» ist keine gültige Dateiendung (nur a–z und 0–9, z.B. .pdf)`

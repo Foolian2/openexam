@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { fireEvent, render, screen } from "@testing-library/react"
+import { fireEvent, render, screen, within } from "@testing-library/react"
 import { describe, expect, it, vi } from "vitest"
 import { MCViewer } from "@/components/questions/viewer/mc-viewer"
 
@@ -21,10 +21,14 @@ describe.each([false, true])(
       render(
         <>
           <MCViewer config={{ ...config, multiSelect }} onChange={original} />
-          <MCViewer config={{ ...config, multiSelect }} onChange={copy} />
+          <section aria-label="Kopie">
+            <MCViewer config={{ ...config, multiSelect }} onChange={copy} />
+          </section>
         </>
       )
-      fireEvent.click(screen.getAllByText("Basel")[1])
+      fireEvent.click(
+        within(screen.getByRole("region", { name: "Kopie" })).getByText("Basel")
+      )
       expect(copy).toHaveBeenCalledExactlyOnceWith({
         selectedOptionIds: ["o2"],
       })

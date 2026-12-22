@@ -75,8 +75,11 @@ case "$cmd" in
     fi
     # Never prune by age alone: if no newer dump has arrived, the "expired"
     # ones are the last backups there are. Ask the remote, not the local disk.
+    # One fixed cutoff for both steps: with a relative age, the only recent dump
+    # could cross the line between the check and the delete.
+    cutoff=$(date -u -d "@$(($(date +%s) - RETENTION_DAYS * 86400))" +%Y-%m-%dT%H:%M:%SZ)
     status=0
-    recent=$(rclone_run -- lsf offsite:dumps --include 'openexam-*.dump' --max-age "${RETENTION_DAYS}d") || status=$?
+    recent=$(rclone_run -- lsf offsite:dumps --include 'openexam-*.dump' --max-age "$cutoff") || status=$?
     # 3 is rclone's "directory not found": nothing has ever been pushed.
     if [ "$status" -ne 0 ] && [ "$status" -ne 3 ]; then
       echo "ERROR: cannot list offsite:dumps — nothing pruned." >&2
@@ -88,7 +91,7 @@ case "$cmd" in
       echo "       after a first backup, push it now with: ./scripts/offsite.sh push --fresh" >&2
       exit 1
     fi
-    rclone_run -- delete offsite:dumps --min-age "${RETENTION_DAYS}d" --include 'openexam-*.dump' -v
+    rclone_run -- delete offsite:dumps --min-age "$cutoff" --include 'openexam-*.dump' -v
     count=$(rclone_run -- lsf offsite:dumps --include 'openexam-*.dump' | wc -l | tr -d ' ')
     echo "OK: offsite holds $count dump(s) + .env.prod ($(date '+%F %T'))"
     ;;

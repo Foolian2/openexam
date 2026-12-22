@@ -18,8 +18,12 @@ import {
   sortableKeyboardCoordinates,
 } from "@dnd-kit/sortable"
 import { CSS } from "@dnd-kit/utilities"
-import { Check, GripVertical, RotateCcw } from "lucide-react"
+import { GripVertical, RotateCcw } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import {
+  ConfirmArrangementButton,
+  UnconfirmedHint,
+} from "@/components/questions/viewer/confirm-arrangement"
 import type {
   OrderingConfig,
   SanitizedOrderingConfig,
@@ -151,8 +155,6 @@ export function OrderingViewer({
     .map((id) => itemById.get(id))
     .filter((i): i is { id: string; text: string } => i !== undefined)
 
-  // The server's shuffle may already show the correct order, leaving nothing
-  // to drag. Offered for every unanswered question, so it reveals nothing.
   const unconfirmed = onChange !== undefined && !answer?.orderedIds?.length
 
   if (readOnly) {
@@ -178,8 +180,7 @@ export function OrderingViewer({
       <p className="text-xs text-muted-foreground">
         Ziehen (oder Pfeiltasten), um die Elemente in die richtige Reihenfolge
         zu bringen.
-        {unconfirmed &&
-          " Eine unveränderte Reihenfolge zählt erst, wenn sie übernommen wurde."}
+        {unconfirmed && <UnconfirmedHint noun="Reihenfolge" />}
       </p>
       <DndContext
         sensors={sensors}
@@ -203,16 +204,10 @@ export function OrderingViewer({
         </SortableContext>
       </DndContext>
       {unconfirmed && (
-        <Button
-          variant="outline"
-          size="sm"
-          type="button"
-          onClick={() => onChange({ orderedIds: rendered.map((i) => i.id) })}
-          className="mt-1"
-        >
-          <Check className="mr-1 h-3.5 w-3.5" />
-          Reihenfolge so übernehmen
-        </Button>
+        <ConfirmArrangementButton
+          noun="Reihenfolge"
+          onConfirm={() => onChange({ orderedIds: rendered.map((i) => i.id) })}
+        />
       )}
       {isDirty && (
         <Button

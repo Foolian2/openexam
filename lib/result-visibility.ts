@@ -1,8 +1,8 @@
 import type { ExamStatus } from "@/generated/prisma/client"
 
 interface GradingState {
-  status: ExamStatus | string
-  statusBeforeArchive?: ExamStatus | string | null
+  status: ExamStatus
+  statusBeforeArchive?: ExamStatus | null
 }
 
 /**

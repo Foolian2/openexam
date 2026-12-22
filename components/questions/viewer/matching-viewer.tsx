@@ -18,8 +18,11 @@ import {
   sortableKeyboardCoordinates,
 } from "@dnd-kit/sortable"
 import { CSS } from "@dnd-kit/utilities"
-import { Check, GripVertical } from "lucide-react"
-import { Button } from "@/components/ui/button"
+import { GripVertical } from "lucide-react"
+import {
+  ConfirmArrangementButton,
+  UnconfirmedHint,
+} from "@/components/questions/viewer/confirm-arrangement"
 import type {
   MatchingConfig,
   SanitizedMatchingConfig,
@@ -184,8 +187,6 @@ export function MatchingViewer({
     .map((id) => rightById.get(id))
     .filter((item): item is { id: string; text: string } => item !== undefined)
 
-  // The server's shuffle may already show the correct pairs, leaving nothing
-  // to drag. Offered for every unanswered question, so it reveals nothing.
   const unconfirmed =
     !readOnly && onChange !== undefined && !answer?.matches.length
 
@@ -195,8 +196,7 @@ export function MatchingViewer({
         <p className="text-xs text-muted-foreground">
           Ziehen (oder Pfeiltasten), um jeden rechten Begriff dem linken Begriff
           in derselben Zeile zuzuordnen.
-          {unconfirmed &&
-            " Eine unveränderte Zuordnung zählt erst, wenn sie übernommen wurde."}
+          {unconfirmed && <UnconfirmedHint noun="Zuordnung" />}
         </p>
       )}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -247,15 +247,10 @@ export function MatchingViewer({
         </div>
       </div>
       {unconfirmed && (
-        <Button
-          variant="outline"
-          size="sm"
-          type="button"
-          onClick={() => onChange(toAnswer(rightItems.map((r) => r.id)))}
-        >
-          <Check className="mr-1 h-3.5 w-3.5" />
-          Zuordnung so übernehmen
-        </Button>
+        <ConfirmArrangementButton
+          noun="Zuordnung"
+          onConfirm={() => onChange(toAnswer(rightItems.map((r) => r.id)))}
+        />
       )}
     </div>
   )

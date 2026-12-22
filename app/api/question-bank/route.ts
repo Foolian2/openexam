@@ -11,7 +11,7 @@ import {
   buildQuestionBankOrderBy,
   buildQuestionBankWhere,
   fetchQuestionBankPage,
-  isQuestionType,
+  parseQuestionBankFilters,
   QUESTION_BANK_SORT_FIELDS,
 } from "@/lib/question-bank-query"
 import { validationError } from "@/lib/api-response"
@@ -25,10 +25,8 @@ export async function GET(request: NextRequest) {
 
   const params = request.nextUrl.searchParams
   const page = parsePage(params.get("page"))
-  const type = params.get("type") || undefined
-  if (type && !isQuestionType(type)) {
-    return validationError("Ungültiger Fragetyp")
-  }
+  const filters = parseQuestionBankFilters(params)
+  if (!filters) return validationError("Ungültiger Fragetyp")
   const limit = 25
 
   const sortBy = params.get("sortBy") ?? undefined
@@ -39,9 +37,7 @@ export async function GET(request: NextRequest) {
 
   const where = buildQuestionBankWhere({
     creatorId: session.user.id,
-    type,
-    folderId: params.get("folderId") ?? undefined,
-    q: params.get("q") ?? undefined,
+    ...filters,
   })
   const { items, total } = await fetchQuestionBankPage(
     where,

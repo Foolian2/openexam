@@ -27,7 +27,12 @@ import {
 import { ClearSubmittedAnswers } from "@/components/exam-taking/clear-submitted-answers"
 import { JoinExamForm } from "@/components/exam-taking/join-exam-form"
 import { Card, CardContent } from "@/components/ui/card"
-import { isOpen, isSubmitted, isWaiting } from "@/lib/session-state"
+import {
+  isOpen,
+  isSubmitted,
+  isWaiting,
+  SUBMITTED_STATUSES,
+} from "@/lib/session-state"
 import { areResultsVisible, isGradingFinished } from "@/lib/result-visibility"
 
 export const metadata: Metadata = {
@@ -98,6 +103,11 @@ export default async function StudentDashboardPage() {
   if (!session) redirect("/login")
 
   await regradeFlaggedSessions({ userId: session.user.id })
+  // Not limited to the ones listed below: a browser may hold leftovers of any.
+  const submittedSessions = await prisma.examSession.findMany({
+    where: { userId: session.user.id, status: { in: SUBMITTED_STATUSES } },
+    select: { id: true },
+  })
   const sessions = await prisma.examSession.findMany({
     where: { userId: session.user.id },
     include: {
@@ -149,11 +159,7 @@ export default async function StudentDashboardPage() {
   return (
     <div className="flex flex-col gap-6 p-4 sm:p-6">
       {/* An exam can end while the student's browser is closed. */}
-      <ClearSubmittedAnswers
-        sessionIds={sessions
-          .filter((s) => isSubmitted(s.status))
-          .map((s) => s.id)}
-      />
+      <ClearSubmittedAnswers sessionIds={submittedSessions.map((s) => s.id)} />
       <PageHeader
         title="Schüler-Dashboard"
         description={`Willkommen, ${session.user.name}.`}

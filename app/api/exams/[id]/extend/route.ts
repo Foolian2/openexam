@@ -11,6 +11,10 @@ import { logError } from "@/lib/logger"
 import { extendExamSessionsSchema } from "@/lib/validators/session"
 import { ACTIVE_STATUSES } from "@/lib/session-state"
 import {
+  CLASS_LOCK_TX_OPTIONS,
+  lockExamSessions,
+} from "@/lib/exam-session-locks"
+import {
   ApiError,
   conflict,
   notFound,
@@ -65,16 +69,9 @@ export async function POST(request: NextRequest, { params }: Params) {
         throw new ApiError(409, "CONFLICT", "Prüfung ist nicht aktiv")
       }
 
-      // Lock the sessions in id order first, the order the ws-backend flusher
-      // uses (FlushAnswers, store.go). The bulk UPDATE below locks in scan
-      // order and could deadlock with a flush in progress.
-      await tx.$queryRaw(Prisma.sql`
-        SELECT "id" FROM "ExamSession"
-        WHERE "examId" = ${examId}
-          AND "status"::text IN (${Prisma.join(ACTIVE_STATUSES)})
-        ORDER BY "id"
-        FOR UPDATE
-      `)
+      // The bulk UPDATE below locks in scan order and could deadlock with an
+      // answer flush in progress, so take the locks in the shared order first.
+      await lockExamSessions(tx, examId, ACTIVE_STATUSES)
 
       // Single set-based UPDATE instead of a per-session loop: the old loop
       // did three sequential round trips per candidate session inside one
@@ -96,7 +93,7 @@ export async function POST(request: NextRequest, { params }: Params) {
           AND "status"::text IN (${Prisma.join(ACTIVE_STATUSES)})
         RETURNING "id", "effectiveEndTime", "timeExtensionMin", "namApplied"
       `)
-    })
+    }, CLASS_LOCK_TX_OPTIONS)
   } catch (e) {
     if (e instanceof ApiError) {
       return e.toResponse()

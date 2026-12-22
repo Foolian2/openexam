@@ -3,6 +3,11 @@ import { requireStaff } from "@/lib/api-auth"
 import { prisma } from "@/lib/prisma"
 import { Prisma } from "@/generated/prisma/client"
 import { getClientIp } from "@/lib/client-ip"
+import {
+  CLASS_LOCK_TX_OPTIONS,
+  databaseNow,
+  lockExamSessions,
+} from "@/lib/exam-session-locks"
 import { finalizeSession } from "@/lib/finalize-session"
 import { ACTIVE_STATUSES } from "@/lib/session-state"
 import { ApiError, notFound } from "@/lib/api-response"
@@ -40,32 +45,17 @@ export async function POST(request: NextRequest, { params }: Params) {
           "Nur aktive Prüfungen können beendet werden"
         )
       }
-      // Wait for every answer save in flight before reading the clock. The
-      // ws-backend holds a share lock on the session row while it buffers an
-      // answer, and its flush drops an answer received after submittedAt: a
-      // time taken before these locks would discard answers already
-      // acknowledged. WAITING rows are locked too, so that a late join still
-      // converting one cannot slip an unlocked session into the claim below.
-      // ORDER BY id is the flusher's lock order (FlushAnswers, store.go).
-      await tx.$queryRaw(Prisma.sql`
-        SELECT "id" FROM "ExamSession"
-        WHERE "examId" = ${id}
-          AND "status"::text IN (${Prisma.join([...ACTIVE_STATUSES, "WAITING"])})
-        ORDER BY "id"
-        FOR UPDATE
-      `)
-      // The database clock, read only now. AT TIME ZONE 'UTC' because the
-      // column holds UTC wall clock and @prisma/adapter-pg drops the offset of
-      // a timestamptz. Answers carry the ws-backend's receive time, so the
-      // comparison relies on both clocks being synchronized (as for locking a
-      // session).
-      const [{ closedAt }] = await tx.$queryRaw<
-        { closedAt: Date }[]
-      >(Prisma.sql`
-        UPDATE "Exam" SET "closedAt" = clock_timestamp() AT TIME ZONE 'UTC'
-        WHERE "id" = ${id}
-        RETURNING "closedAt"
-      `)
+      // Wait for every answer save in flight before reading the clock, see
+      // lib/exam-session-locks.ts. WAITING rows are locked too, so that a late
+      // join still converting one cannot slip an unlocked session into the
+      // claim below. Answers carry the ws-backend's receive time, so this
+      // relies on both clocks being synchronized (as for locking a session).
+      await lockExamSessions(tx, id, [...ACTIVE_STATUSES, "WAITING"])
+      const closedAt = await databaseNow(tx)
+      const updatedExam = await tx.exam.update({
+        where: { id },
+        data: { closedAt },
+      })
       // Claim and return only rows this UPDATE actually changed. A concurrent
       // submit or deadline sweep can win the row first; the status predicate
       // is rechecked after any row-lock wait, so close never overwrites that
@@ -109,12 +99,11 @@ export async function POST(request: NextRequest, { params }: Params) {
         ],
         skipDuplicates: true,
       })
-      const updatedExam = await tx.exam.findUniqueOrThrow({ where: { id } })
       return {
         forcedSessionIds: forcedSessions.map((s) => s.id),
         updatedExam,
       }
-    })
+    }, CLASS_LOCK_TX_OPTIONS)
   } catch (e) {
     if (e instanceof ApiError) {
       return e.toResponse()

@@ -21,16 +21,17 @@ import {
   isActiveDevice,
 } from "@/lib/exam-device"
 import { publicRequestUrl } from "@/lib/seb-urls"
+import { databaseNow } from "@/lib/exam-session-locks"
 import { finalizeSession } from "@/lib/finalize-session"
 import {
   ApiError,
   conflict,
+  deadlineNotReached,
   forbidden,
   notFound,
   rateLimited,
   sessionReplaced,
   validationError,
-  type ApiErrorCode,
 } from "@/lib/api-response"
 
 type Params = { params: Promise<{ id: string }> }
@@ -123,10 +124,7 @@ export async function POST(request: NextRequest, { params }: Params) {
         throw new ApiError(403, "FORBIDDEN", "Sitzung ist gesperrt")
       }
 
-      // The database clock, as naive UTC like every timestamp column.
-      const [{ now }] = await tx.$queryRaw<
-        Array<{ now: Date }>
-      >`SELECT clock_timestamp() AT TIME ZONE 'UTC' AS "now"`
+      const now = await databaseNow(tx)
       const { effectiveEndTime } = examSession
       // The client's countdown ran out, but the deadline has since moved (or
       // its clock is ahead): refuse rather than cut the exam short.
@@ -187,16 +185,7 @@ export async function POST(request: NextRequest, { params }: Params) {
   }
 
   if (typeof outcome === "object") {
-    return NextResponse.json(
-      {
-        error: {
-          code: "DEADLINE_NOT_REACHED" satisfies ApiErrorCode,
-          message: "Die Prüfungszeit ist noch nicht abgelaufen.",
-        },
-        ...outcome,
-      },
-      { status: 409 }
-    )
+    return deadlineNotReached(outcome.effectiveEndTime, outcome.serverNow)
   }
 
   if (outcome === "submitted" || outcome === "replay") {

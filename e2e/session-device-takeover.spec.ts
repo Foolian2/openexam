@@ -237,8 +237,9 @@ test("unsaved answers survive a failed load, never beat newer ones, and are gone
     await a.waitForURL(`**/exam/${exam.id}/complete`, { timeout: 40_000 })
     await expect.poll(() => pendingKeys(a)).toEqual([])
     // Closing the replaced tab must not write its answers back.
+    const gone = b.waitForEvent("close")
     await b.close({ runBeforeUnload: true })
-    await a.waitForTimeout(500)
+    await gone
     expect(await pendingKeys(a)).toEqual([])
   } finally {
     await student.close()

@@ -53,6 +53,22 @@ export interface QuestionBankFilters {
   sortDir?: QuestionBankSortDir
 }
 
+/**
+ * The type, folder and search filters of the list and export routes. Returns
+ * null for an unknown type, which would otherwise silently drop the filter.
+ */
+export function parseQuestionBankFilters(
+  params: URLSearchParams
+): Pick<QuestionBankFilters, "type" | "folderId" | "q"> | null {
+  const type = params.get("type") || undefined
+  if (type && !isQuestionType(type)) return null
+  return {
+    type,
+    folderId: params.get("folderId") ?? undefined,
+    q: params.get("q") ?? undefined,
+  }
+}
+
 export function buildQuestionBankWhere({
   creatorId,
   type,

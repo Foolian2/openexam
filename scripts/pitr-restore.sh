@@ -88,29 +88,18 @@ fi
 # about to fetch is only as fresh as the last wal-g push, so this dump is the
 # sole copy of everything committed since then — and the only rollback if the
 # fetched backup turns out to be unusable. Same naming and permissions as
-# scripts/backup.sh (seconds in the name so the two cannot collide), and the
-# same temporary name until the dump is complete.
+# scripts/backup.sh (seconds in the name so the two cannot collide).
 BACKUP_DIR="${BACKUP_DIR:-./backups}"
 umask 077
 mkdir -p "$BACKUP_DIR"
 chmod 700 "$BACKUP_DIR"
 safety="$BACKUP_DIR/openexam-$(date +%F-%H%M%S).dump"
-if [ -e "$safety" ]; then
-  echo "ERROR: $safety already exists; refusing to overwrite a dump." >&2
-  exit 1
-fi
 echo "Taking a safety dump..."
-partial=$(mktemp "$BACKUP_DIR/.openexam-partial.XXXXXX")
-trap 'rm -f "$partial"' EXIT
-if ! "${COMPOSE[@]}" exec -T postgres pg_dump -U openexam -Fc openexam | cat > "$partial"; then
-  echo "ERROR: safety dump failed; nothing was changed." >&2
-  exit 1
-fi
-if [ ! -s "$partial" ]; then
-  echo "ERROR: empty safety dump $safety; nothing was changed." >&2
-  exit 1
-fi
-mv "$partial" "$safety"
+source scripts/lib/dump.sh
+# Not `if ! dump_database`: a condition switches off set -e inside it.
+trap 'echo "ERROR: safety dump failed; nothing was changed." >&2' ERR
+dump_database "$safety" "${COMPOSE[@]}" exec -T postgres pg_dump -U openexam -Fc openexam
+trap - ERR
 echo "Safety dump: $safety ($(du -h "$safety" | cut -f1))"
 
 echo "Stopping app tier and postgres..."

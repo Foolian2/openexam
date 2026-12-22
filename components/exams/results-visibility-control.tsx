@@ -4,6 +4,7 @@ import { useState } from "react"
 import { Eye, EyeOff, Loader2 } from "lucide-react"
 import { apiMutateToast } from "@/lib/api-mutate-toast"
 import { isGradingFinished } from "@/lib/result-visibility"
+import type { ExamStatus } from "@/generated/prisma/client"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import {
@@ -22,9 +23,9 @@ interface ResultsVisibilityControlProps {
   examId: string
   initialShowResults: boolean
   /** Students only see released results once grading is finished. */
-  examStatus: string
+  examStatus: ExamStatus
   /** Tells an archived exam that was never graded from a graded one. */
-  statusBeforeArchive?: string | null
+  statusBeforeArchive?: ExamStatus | null
   onChange?: (showResults: boolean) => void
 }
 

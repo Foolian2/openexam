@@ -212,6 +212,16 @@ describe("PDF pagination", () => {
     60_000
   )
 
+  it("prints a code answer that fits on a page as one block", async () => {
+    const [student] = await print(
+      [codeQuestion()],
+      [codeAnswer(lines.slice(0, 28).join("\n"))],
+      "ok"
+    )
+    const pages = student.toString("latin1").match(/\/Type \/Page\b/g)
+    expect(pages).toHaveLength(1)
+  }, 60_000)
+
   // Columns side by side are printed over each other once they run over a
   // page, so a long matching question lists them one after the other.
   it("stacks the columns of a matching question taller than a page", async () => {

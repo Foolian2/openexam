@@ -52,6 +52,13 @@ import * as archiveRoute from "@/app/api/exams/[id]/archive/route"
 import * as duplicateRoute from "@/app/api/exams/[id]/duplicate/route"
 import * as folderRoute from "@/app/api/exams/[id]/folder/route"
 
+vi.mock("next/headers", () => ({ headers: async () => new Headers() }))
+vi.mock("next/navigation", () => ({
+  redirect: vi.fn(),
+  notFound: vi.fn(),
+  useRouter: vi.fn(),
+}))
+
 const ID = "c000000000000000000000001"
 
 function row(status: string) {
@@ -137,5 +144,15 @@ describe("exam responses never carry SEB secrets", () => {
     expect(res.status, text).toBeLessThan(300)
     expect(JSON.parse(text).exam).toMatchObject({ id: ID, title: "Prüfung" })
     expect(text).not.toContain("SECRET")
+  })
+
+  it("nor does the edit page hand them to the client component", async () => {
+    prismaMock.exam.findUnique.mockResolvedValue(row("DRAFT"))
+    const { default: EditExamPage } =
+      await import("@/app/dashboard/teacher/exams/[id]/edit/page")
+    const page = await EditExamPage({ params: Promise.resolve({ id: ID }) })
+    const serialized = JSON.stringify(page)
+    expect(serialized).toContain(ID)
+    expect(serialized).not.toContain("SECRET")
   })
 })

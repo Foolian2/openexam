@@ -1,12 +1,15 @@
+import { betterAuth } from "better-auth"
+import { memoryAdapter } from "better-auth/adapters/memory"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
 const { prismaMock, redisMock } = vi.hoisted(() => ({
   prismaMock: {
     user: { findUnique: vi.fn() },
     account: { findFirst: vi.fn() },
+    session: { deleteMany: vi.fn() },
     $transaction: vi.fn(),
   },
-  redisMock: { get: vi.fn(), del: vi.fn(), on: vi.fn(), disconnect: vi.fn() },
+  redisMock: { set: vi.fn(), del: vi.fn(), on: vi.fn(), disconnect: vi.fn() },
 }))
 
 vi.mock("@/lib/prisma", () => ({ prisma: prismaMock }))
@@ -108,11 +111,43 @@ describe("createTeacher --reset-password", () => {
     account: { update: vi.fn(), create: vi.fn() },
     user: { update: vi.fn() },
     session: { findMany: vi.fn(), deleteMany: vi.fn() },
+    auditLog: { create: vi.fn() },
   }
+  let store: Map<string, string>
   let committed: boolean
+
+  /**
+   * A real better-auth on the same "Redis" as the script, so that the key
+   * names the script writes are checked against the installed version.
+   */
+  function realAuth() {
+    return betterAuth({
+      secret: "create-teacher-contract-test-secret-0123456789",
+      baseURL: "http://localhost:3000",
+      database: memoryAdapter({
+        user: [],
+        session: [],
+        account: [],
+        verification: [],
+      }),
+      secondaryStorage: {
+        get: async (key) => store.get(key) ?? null,
+        set: async (key, value) => void store.set(key, value),
+        delete: async (key) => void store.delete(key),
+        getAndDelete: async (key) => {
+          const value = store.get(key) ?? null
+          store.delete(key)
+          return value
+        },
+        increment: async () => 1,
+      },
+      emailAndPassword: { enabled: true },
+    })
+  }
 
   beforeEach(() => {
     vi.resetAllMocks()
+    store = new Map()
     committed = false
     prismaMock.user.findUnique.mockResolvedValue({ id: "user1" })
     prismaMock.account.findFirst.mockResolvedValue({ id: "account1" })
@@ -122,36 +157,73 @@ describe("createTeacher --reset-password", () => {
       return result
     })
     tx.session.findMany.mockResolvedValue([{ token: "t1" }, { token: "t2" }])
-    redisMock.get.mockResolvedValue(null)
-    redisMock.del.mockImplementation(async () => {
+    redisMock.set.mockImplementation(async (key, value) => {
+      expect(committed).toBe(true)
+      store.set(key, value)
+    })
+    redisMock.del.mockImplementation(async (key) => {
       // Purging before the commit would let getSession re-read the old rows.
       expect(committed).toBe(true)
-      return 1
+      return store.delete(key) ? 1 : 0
     })
   })
 
-  it("removes the Redis session snapshots better-auth reads first", async () => {
+  it("ends every older better-auth session, also one the transaction missed", async () => {
+    const auth = realAuth()
+    const credentials = { email: options.email, password: TEST_PW }
+    const signUp = await auth.api.signUpEmail({
+      body: { ...credentials, name: "A B" },
+      returnHeaders: true,
+    })
+    const userId = signUp.response.user.id
+    const signIn = () =>
+      auth.api.signInEmail({ body: credentials, returnHeaders: true })
+    const isSignedIn = async ({ headers }: { headers: Headers }) =>
+      (await auth.api.getSession({
+        headers: new Headers({
+          cookie: headers.get("set-cookie")!.split(";")[0],
+        }),
+      })) !== null
+    const missed = await signIn()
+    expect(await isSignedIn(signUp)).toBe(true)
+    expect(await isSignedIn(missed)).toBe(true)
+
+    prismaMock.user.findUnique.mockResolvedValue({ id: userId })
+    tx.session.findMany.mockResolvedValue([{ token: signUp.response.token }])
+    await new Promise((r) => setTimeout(r, 5))
     expect(await createTeacher(options)).toBe("password-reset")
+
+    expect(await isSignedIn(signUp)).toBe(false)
+    expect(await isSignedIn(missed)).toBe(false)
+    expect(store.has(`active-sessions-${userId}`)).toBe(false)
+    await new Promise((r) => setTimeout(r, 5))
+    expect(await isSignedIn(await signIn())).toBe(true)
+  })
+
+  it("deletes the rows ws-backend reads, before and after the commit", async () => {
+    await createTeacher(options)
     expect(tx.session.deleteMany).toHaveBeenCalledWith({
       where: { userId: "user1" },
     })
-    expect(redisMock.del.mock.calls).toEqual([["t1"], ["t2"]])
+    expect(prismaMock.session.deleteMany).toHaveBeenCalledWith({
+      where: { userId: "user1", createdAt: { lt: expect.any(Date) } },
+    })
     // Or the script would not exit.
     expect(redisMock.disconnect).toHaveBeenCalled()
   })
 
-  it("also purges the tokens in better-auth's list, so a rerun after a failed purge works", async () => {
-    tx.session.findMany.mockResolvedValue([])
-    redisMock.get.mockResolvedValue(
-      JSON.stringify([{ token: "left-over", expiresAt: 1 }])
-    )
-    expect(await createTeacher(options)).toBe("password-reset")
-    expect(redisMock.get).toHaveBeenCalledWith("active-sessions-user1")
-    expect(redisMock.del.mock.calls).toEqual([["left-over"]])
+  it("records the reset in the audit log", async () => {
+    await createTeacher(options)
+    expect(tx.auditLog.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        action: "PASSWORD_RESET_COMPLETED",
+        entityId: "user1",
+      }),
+    })
   })
 
   it("says so when Redis is unreachable", async () => {
-    redisMock.get.mockRejectedValue(new Error("ECONNREFUSED"))
+    redisMock.set.mockRejectedValue(new Error("ECONNREFUSED"))
     redisMock.del.mockRejectedValue(new Error("ECONNREFUSED"))
     expect(await createTeacher(options)).toBe("password-reset-sessions-kept")
     expect(committed).toBe(true)

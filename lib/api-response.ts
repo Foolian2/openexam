@@ -83,6 +83,36 @@ export function sessionReplaced(): NextResponse {
   )
 }
 
+/** What {@link deadlineNotReached} sends next to `error`, as the client reads it. */
+export interface DeadlineNotReachedPayload {
+  effectiveEndTime: string
+  serverNow: string
+}
+
+/**
+ * 409 — an automatic submit arrived before the stored deadline. Carries the
+ * server's deadline and clock, which the exam runner adopts to carry on.
+ */
+export function deadlineNotReached(
+  effectiveEndTime: Date,
+  serverNow: Date
+): NextResponse {
+  const payload: DeadlineNotReachedPayload = {
+    effectiveEndTime: effectiveEndTime.toISOString(),
+    serverNow: serverNow.toISOString(),
+  }
+  return NextResponse.json(
+    {
+      error: {
+        code: "DEADLINE_NOT_REACHED" satisfies ApiErrorCode,
+        message: "Die Prüfungszeit ist noch nicht abgelaufen.",
+      },
+      ...payload,
+    },
+    { status: 409 }
+  )
+}
+
 /**
  * 429 — over budget. Always carries Retry-After: without it a client that
  * backs off blindly can synchronise with every other client and re-hammer

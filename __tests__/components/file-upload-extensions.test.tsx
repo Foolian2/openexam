@@ -31,14 +31,14 @@ const config = (allowedExtensions: string[]): FileUploadConfig => ({
 describe("upload viewer with a stored, unnormalised config", () => {
   it("accepts a matching file and filters the file dialog correctly", () => {
     api.mockReturnValue(new Promise(() => {}))
-    const { container } = render(
+    render(
       <FileUploadViewer
         config={config(["PDF, docx", ".tar.gz"])}
         sessionId="s"
         questionId="q"
       />
     )
-    const input = container.querySelector("input")!
+    const input = screen.getByLabelText<HTMLInputElement>("Datei auswählen")
     // Browsers only filter on the last segment reliably.
     expect(input.accept).toBe(".pdf,.docx,.gz")
     expect(screen.getByText(/\.pdf, \.docx, \.tar\.gz/)).toBeInTheDocument()
@@ -51,14 +51,14 @@ describe("upload viewer with a stored, unnormalised config", () => {
 
   it("refuses a file that does not match", () => {
     api.mockClear()
-    const { container } = render(
+    render(
       <FileUploadViewer
         config={config([".tar.gz"])}
         sessionId="s"
         questionId="q"
       />
     )
-    fireEvent.change(container.querySelector("input")!, {
+    fireEvent.change(screen.getByLabelText("Datei auswählen"), {
       target: { files: [new File(["x"], "a.gz")] },
     })
     expect(api).not.toHaveBeenCalled()
@@ -84,7 +84,8 @@ describe("upload editor", () => {
     render(<Harness />, { wrapper: TooltipProvider })
     return changes
   }
-  const field = () => screen.getByPlaceholderText(/Weitere Erweiterung/)
+  const field = () =>
+    screen.getByRole("textbox", { name: "Weitere Erweiterung" })
   function enter(text: string) {
     fireEvent.change(field(), { target: { value: text } })
     fireEvent.keyDown(field(), { key: "Enter" })

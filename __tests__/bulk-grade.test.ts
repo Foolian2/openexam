@@ -141,6 +141,11 @@ describe("applyBulkGrade — ZERO_UNGRADED", () => {
       { id: "s1", grades: [{ questionId: "q1" }] }, // only free text open
       { id: "s2", grades: [] }, // auto-grading never ran
     ])
+    let zeroedBeforeAutoGrade: boolean | undefined
+    autoGradeSessionMock.mockImplementation(async () => {
+      await new Promise((r) => setTimeout(r))
+      zeroedBeforeAutoGrade = createManyMock.mock.calls.length > 0
+    })
     await applyBulkGrade({
       examId,
       teacherId,
@@ -148,9 +153,7 @@ describe("applyBulkGrade — ZERO_UNGRADED", () => {
       action: { action: "ZERO_UNGRADED" },
     })
     expect(autoGradeSessionMock.mock.calls).toEqual([["s2"]])
-    expect(autoGradeSessionMock.mock.invocationCallOrder[0]).toBeLessThan(
-      createManyMock.mock.invocationCallOrder[0]
-    )
+    expect(zeroedBeforeAutoGrade).toBe(false)
   })
 
   it("writes no zeros when auto-grading fails", async () => {

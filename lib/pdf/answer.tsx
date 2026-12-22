@@ -37,8 +37,8 @@ function MultiLine({
   text: string
   style?: (typeof pdfStyles)[keyof typeof pdfStyles]
 }) {
-  // One node per line repeats the box style on each, and paginating thousands
-  // of nodes takes minutes; a long text is a single node instead.
+  // One node per line, but paginating thousands of nodes takes minutes; a long
+  // text is a single node instead.
   const lines = keepTogether(text) ? text.split("\n") : [text]
   return (
     <View>
@@ -137,7 +137,10 @@ export function PdfAnswer({ a }: { a: PdfAnswerData }) {
       const code = (answer?.code as string | undefined) ?? ""
       body =
         code.trim().length > 0 ? (
-          <MultiLine text={code} style={pdfStyles.code} />
+          // One node: the box style has padding and a border, which a node per
+          // line would repeat, making the block taller than keepTogether
+          // assumes and than a page.
+          <Text style={pdfStyles.code}>{code}</Text>
         ) : (
           <Text style={[pdfStyles.answerText, { color: pdfColors.faint }]}>
             Kein Code abgegeben

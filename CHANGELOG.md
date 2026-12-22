@@ -9,8 +9,9 @@ All notable changes to OpenExam are documented here. The format follows
 > **After upgrading:** re-run `scripts/setup-monitoring.sh` if you use the
 > monitoring profile (it moves two cron logs out of `/var/log`), and deploy
 > between exams: with encrypted SFTP backups Postgres is recreated. Exams
-> archived without being marked as graded no longer show results to students;
-> unarchive and mark them as graded to release them.
+> archived before they were marked as graded no longer show results to
+> students; unarchive and mark them as graded to release them. Exams archived
+> by a version that did not record this keep showing them.
 
 ### Fixed
 
@@ -19,7 +20,8 @@ All notable changes to OpenExam are documented here. The format follows
 - Do not auto-submit an exam whose time was extended after a failed automatic
   submission, and refuse a timeout submission before the stored deadline.
 - Never replay a replaced tab's old answers over newer ones, also when that tab
-  takes the exam back.
+  takes the exam back or retries a failed save.
+- Do not start a waiting student's exam when it is closed at the same moment.
 - Keep unsaved answers when the exam page fails to load or is reloaded while
   loading, and remove leftover answers from the browser once an exam is
   submitted, also when the teacher closes it.
@@ -27,10 +29,16 @@ All notable changes to OpenExam are documented here. The format follows
   the same exam, let students confirm an ordering or matching that needs no
   change, and allow copy and paste inside code answers.
 - Accept allowed file types however they were written (`PDF`, `pdf, docx`).
-- Keep results hidden when an exam is archived before grading is finished.
-- Print long questions and answers across PDF pages instead of cutting them off.
+- Keep results hidden when an exam is archived before grading is finished, and
+  for sessions that were never submitted; the exam list says when released
+  results still wait for grading.
+- Count characters, not bytes, when checking the length of a live-saved answer,
+  so long answers with umlauts are accepted.
+- Print long questions and answers across PDF pages instead of cutting them off,
+  and a code answer as one block.
 - Export and list every question bank item exactly once.
-- Sign an account out everywhere on `create-teacher --reset-password`.
+- Sign an account out everywhere on `create-teacher --reset-password`, and
+  record accounts created and passwords reset by it in the audit log.
 - Make the backup and Postgres connection alerts fire, write the monitoring cron
   logs where a non-root deploy user can, and keep `max_connections=150` with
   encrypted SFTP backups.

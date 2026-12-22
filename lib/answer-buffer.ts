@@ -51,7 +51,14 @@ export interface AnswerBuffer<T = unknown> {
    * `editSeq` orders this edit against saved answers and other tabs' edits;
    * take it from the sequence that numbers the saves (lib/answer-seq.ts).
    */
-  enqueue(questionId: string, content: T, editSeq?: number): void
+  enqueue(questionId: string, content: T, editSeq: number): void
+  /**
+   * The place of a pending edit in the save order, or undefined if `content`
+   * is not pending (any more) or comes from a record without one. Every save
+   * of an edit, retries included, must carry this number: a later one would
+   * let an old edit outrank an answer given after it.
+   */
+  editSeqOf(questionId: string, content: T): number | undefined
   entries(): Array<[string, T]>
   get(questionId: string): T | undefined
   discardIfMatch(questionId: string, content: T): void
@@ -156,6 +163,11 @@ export function createAnswerBuffer<T = unknown>(
     record.set(questionId, content)
     if (editSeq === undefined) editSeqs.delete(questionId)
     else editSeqs.set(questionId, editSeq)
+  }
+
+  function removeEntry(questionId: string): boolean {
+    editSeqs.delete(questionId)
+    return record.delete(questionId)
   }
 
   function serialize(): string {
@@ -295,8 +307,9 @@ export function createAnswerBuffer<T = unknown>(
     ]
     for (const source of sources)
       for (const [questionId, content, editSeq] of readRecord(source)) {
+        // A record without an order predates the ordered ones.
         const known = editSeqs.get(questionId)
-        if (known !== undefined && editSeq !== undefined && editSeq < known)
+        if (known !== undefined && (editSeq === undefined || editSeq < known))
           continue
         setEntry(questionId, content, editSeq)
       }
@@ -319,7 +332,7 @@ export function createAnswerBuffer<T = unknown>(
     // A newer edit may have landed in the buffer while the save was in
     // flight — only clear it if it still holds what we just saved.
     if (record.get(questionId) === content) {
-      record.delete(questionId)
+      removeEntry(questionId)
       persistNow()
     }
   }
@@ -387,10 +400,15 @@ export function createAnswerBuffer<T = unknown>(
   }
 
   return {
-    enqueue(questionId: string, content: T, editSeq?: number) {
+    enqueue(questionId: string, content: T, editSeq: number) {
       edited = true
       setEntry(questionId, content, editSeq)
       schedulePersist(questionId)
+    },
+    editSeqOf(questionId: string, content: T) {
+      return record.get(questionId) === content
+        ? editSeqs.get(questionId)
+        : undefined
     },
     entries() {
       return Array.from(record.entries())
@@ -400,11 +418,12 @@ export function createAnswerBuffer<T = unknown>(
     },
     discardIfMatch,
     discard(questionId: string) {
-      if (record.delete(questionId)) persistNow()
+      if (removeEntry(questionId)) persistNow()
     },
     persistNow,
     clearAll() {
       record.clear()
+      editSeqs.clear()
       persistNow()
       // After a confirmed submission no tab of this session ever replays
       // again, so remove EVERY record of the session — this tab's, other
@@ -440,7 +459,7 @@ export function createAnswerBuffer<T = unknown>(
       for (const [questionId, editSeq] of editSeqs) {
         const saved = savedSeqs?.get(questionId)
         if (saved !== undefined && saved > editSeq)
-          dropped = record.delete(questionId) || dropped
+          dropped = removeEntry(questionId) || dropped
       }
       if (dropped) persistNow()
       load(Array.from(record.entries()))

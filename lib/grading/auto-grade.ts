@@ -9,6 +9,18 @@ import type {
 } from "@/lib/types/questions"
 import type { AnswerContentInput } from "@/lib/validators/answer"
 
+/** Types a teacher has to grade; {@link autoGrade} returns null for them. */
+const MANUAL_TYPES: readonly QuestionType[] = [
+  "FREE_TEXT",
+  "FILE_UPLOAD",
+  "CODE",
+]
+
+/** Whether autoGrade scores this type, so that a missing grade is a gap. */
+export function isAutoGradable(type: QuestionType): boolean {
+  return !MANUAL_TYPES.includes(type)
+}
+
 export interface AutoGradeResult {
   points: number
   autoGraded: true
@@ -16,7 +28,7 @@ export interface AutoGradeResult {
 
 /**
  * Grades objectively gradable question types. Returns null for types that
- * need manual grading (FREE_TEXT, FILE_UPLOAD, CODE) or on type mismatch.
+ * need manual grading (see isAutoGradable) or on type mismatch.
  *
  * - MULTIPLE_CHOICE: all-or-nothing on the exact set of correct options
  * - FILL_IN_THE_BLANK: proportional per correct blank

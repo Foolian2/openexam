@@ -3,12 +3,10 @@ import { readBoundedJson, BODY_LIMITS } from "@/lib/body-size"
 import { formatZodError } from "@/lib/utils"
 import { verifyOrigin } from "@/lib/csrf"
 import { requireStaff } from "@/lib/api-auth"
-import { prisma } from "@/lib/prisma"
 import { getClientIp } from "@/lib/client-ip"
 import { createAuditLog } from "@/lib/audit"
 import { createExamSchema, examStatusSchema } from "@/lib/validators/exam"
-import { generateAccessCode } from "@/lib/access-code"
-import { Prisma } from "@/generated/prisma/client"
+import { createExamWithAccessCode } from "@/lib/create-exam"
 import { buildExamListWhere, fetchExamListPage } from "@/lib/exam-list-query"
 import { validationError } from "@/lib/api-response"
 import { parsePage, parsePositiveInt } from "@/lib/pagination"
@@ -54,36 +52,19 @@ export async function POST(request: NextRequest) {
     return validationError(formatZodError(parsed.error))
   }
 
-  let exam = null
-  for (let attempt = 0; attempt < 5; attempt++) {
-    try {
-      exam = await prisma.exam.create({
-        data: {
-          ...parsed.data,
-          accessCode: generateAccessCode(),
-          creatorId: session.user.id,
-        },
-      })
-      break
-    } catch (e) {
-      if (
-        e instanceof Prisma.PrismaClientKnownRequestError &&
-        e.code === "P2002" &&
-        attempt < 4
-      )
-        continue
-      throw e
-    }
-  }
+  const exam = await createExamWithAccessCode({
+    ...parsed.data,
+    creatorId: session.user.id,
+  })
 
   await createAuditLog({
     action: "EXAM_CREATED",
     entityType: "Exam",
-    entityId: exam!.id,
-    examId: exam!.id,
+    entityId: exam.id,
+    examId: exam.id,
     userId: session.user.id,
     ipAddress: getClientIp(request) ?? undefined,
   })
 
-  return NextResponse.json({ exam: toExamResponse(exam!) }, { status: 201 })
+  return NextResponse.json({ exam: toExamResponse(exam) }, { status: 201 })
 }

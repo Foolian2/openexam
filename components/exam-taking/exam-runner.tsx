@@ -1,5 +1,6 @@
 "use client"
 
+import type { DeadlineNotReachedPayload } from "@/lib/api-response"
 import { memo, useCallback, useEffect, useRef, useState } from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
@@ -451,10 +452,12 @@ export function ExamRunner({
 
   const saveAnswer = useCallback(
     async (questionId: string, content: AnswerContent): Promise<boolean> => {
-      // Taken before the first await: saves for one question must get their
-      // seq in the order they were started, and both transports below carry
-      // the same seq so a retry of this save can't outrank a newer edit.
-      const clientSeq = saveSeq.next()
+      // The edit's own place in the order, not a new one: an answer adopted
+      // from another tab, or retried minutes later, must not outrank one given
+      // after it. Read before the first await, while it is still pending. Only
+      // records of an older version carry no order.
+      const clientSeq =
+        bufferRef.current?.editSeqOf(questionId, content) ?? saveSeq.next()
       setSaveStates((s) => ({ ...s, [questionId]: "saving" }))
       // Only the copy that is sent: the buffer matches entries by identity.
       const storable = stripUnstorableText(content)
@@ -793,10 +796,7 @@ export function ExamRunner({
       // The time was extended without this client hearing of it, or its clock
       // is ahead. Adopt the server's deadline and carry on with the exam.
       if (!result.ok && result.code === "DEADLINE_NOT_REACHED") {
-        const current = result.payload as {
-          effectiveEndTime: string
-          serverNow: string
-        }
+        const current = result.payload as DeadlineNotReachedPayload
         applyDeadline(current.effectiveEndTime, current.serverNow)
         // Still 0:00 after that would submit again at once: leave it to the
         // bounded retry below.

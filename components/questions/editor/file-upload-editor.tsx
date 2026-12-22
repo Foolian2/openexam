@@ -17,7 +17,18 @@ import {
   normalizeExtensions,
 } from "@/lib/file-extensions"
 
-const COMMON_EXTENSIONS = [".pdf", ".docx", ".xlsx", ".pptx", ".jpg", ".png", ".zip", ".txt", ".py", ".js"]
+const COMMON_EXTENSIONS = [
+  ".pdf",
+  ".docx",
+  ".xlsx",
+  ".pptx",
+  ".jpg",
+  ".png",
+  ".zip",
+  ".txt",
+  ".py",
+  ".js",
+]
 
 interface FileUploadEditorProps {
   config: FileUploadConfig
@@ -32,7 +43,9 @@ export function FileUploadEditor({ config, onChange }: FileUploadEditorProps) {
   const custom = allowed.filter((e) => !COMMON_EXTENSIONS.includes(e))
 
   function toggleExtension(ext: string) {
-    const updated = allowed.includes(ext) ? allowed.filter((e) => e !== ext) : [...allowed, ext]
+    const updated = allowed.includes(ext)
+      ? allowed.filter((e) => e !== ext)
+      : [...allowed, ext]
     onChange({ ...config, allowedExtensions: updated })
   }
 
@@ -44,7 +57,10 @@ export function FileUploadEditor({ config, onChange }: FileUploadEditorProps) {
     const valid = entered.filter((ext) => ALLOWED_EXTENSION_RE.test(ext))
     const invalid = entered.filter((ext) => !ALLOWED_EXTENSION_RE.test(ext))
     if (valid.length > 0) {
-      onChange({ ...config, allowedExtensions: normalizeExtensions([...allowed, ...valid]) })
+      onChange({
+        ...config,
+        allowedExtensions: normalizeExtensions([...allowed, ...valid]),
+      })
     }
     // What could not be added stays in the field, to be corrected.
     setCustomExt(invalid.join(", "))
@@ -60,12 +76,15 @@ export function FileUploadEditor({ config, onChange }: FileUploadEditorProps) {
         </span>
         <div className="mt-2 grid grid-cols-3 gap-2 sm:grid-cols-5">
           {COMMON_EXTENSIONS.map((ext) => (
-            <label key={ext} className="flex items-center gap-1.5 cursor-pointer">
+            <label
+              key={ext}
+              className="flex cursor-pointer items-center gap-1.5"
+            >
               <Checkbox
                 checked={allowed.includes(ext)}
                 onCheckedChange={() => toggleExtension(ext)}
               />
-              <span className="text-xs font-mono">{ext}</span>
+              <span className="font-mono text-xs">{ext}</span>
             </label>
           ))}
         </div>
@@ -77,10 +96,13 @@ export function FileUploadEditor({ config, onChange }: FileUploadEditorProps) {
           }}
           onKeyDown={addCustomExtension}
           placeholder="Weitere Erweiterung (Enter)"
+          aria-label="Weitere Erweiterung"
           aria-invalid={customError !== ""}
           className="mt-2"
         />
-        {customError && <p className="text-xs text-destructive mt-1">{customError}</p>}
+        {customError && (
+          <p className="mt-1 text-xs text-destructive">{customError}</p>
+        )}
         {custom.length > 0 && (
           <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
             Benutzerdefiniert:
@@ -103,9 +125,11 @@ export function FileUploadEditor({ config, onChange }: FileUploadEditorProps) {
       </div>
 
       <div>
-        <div className="flex items-center justify-between mb-2">
+        <div className="mb-2 flex items-center justify-between">
           <Label>Maximale Dateigrösse</Label>
-          <span className="text-sm font-medium">{effectiveMaxFileSizeMB(config)} MB</span>
+          <span className="text-sm font-medium">
+            {effectiveMaxFileSizeMB(config)} MB
+          </span>
         </div>
         <Slider
           min={1}
@@ -121,7 +145,9 @@ export function FileUploadEditor({ config, onChange }: FileUploadEditorProps) {
         <Textarea
           id="instructions"
           value={config.instructions}
-          onChange={(e) => onChange({ ...config, instructions: e.target.value })}
+          onChange={(e) =>
+            onChange({ ...config, instructions: e.target.value })
+          }
           placeholder="z.B. Laden Sie Ihre Lösung als PDF hoch..."
           rows={3}
           className="mt-1"

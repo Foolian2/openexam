@@ -2,14 +2,7 @@ import { prisma } from "@/lib/prisma"
 import { createAuditLog } from "@/lib/audit"
 import { SUBMITTED_STATUSES } from "@/lib/session-state"
 import { autoGradeSession } from "@/lib/grading/grade-session"
-import type { QuestionType } from "@/lib/types/questions"
-
-/** Types autoGrade never scores; every other type should have a grade. */
-const MANUAL_TYPES: readonly QuestionType[] = [
-  "FREE_TEXT",
-  "FILE_UPLOAD",
-  "CODE",
-]
+import { isAutoGradable } from "@/lib/grading/auto-grade"
 
 export type BulkGradeAction =
   | { action: "ZERO_UNGRADED" }
@@ -79,7 +72,7 @@ export async function applyBulkGrade(params: {
       const gradedQuestionIds = new Set(s.grades.map((g) => g.questionId))
       for (const q of exam.questions) {
         if (!gradedQuestionIds.has(q.id)) {
-          if (!MANUAL_TYPES.includes(q.type)) missedAutoGrade.add(s.id)
+          if (isAutoGradable(q.type)) missedAutoGrade.add(s.id)
           missing.push({
             sessionId: s.id,
             questionId: q.id,

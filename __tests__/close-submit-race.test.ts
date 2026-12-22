@@ -21,13 +21,33 @@ vi.mock("@/lib/finalize-session", () => ({
 const examId = "c000000000000000000000010"
 const closedAt = new Date("2026-10-08T12:00:00.123Z")
 
-/** Raw queries of the close transaction: session locks, clock, claim. */
-function closeQueries(claimed: { id: string }[]) {
-  return vi
-    .fn()
-    .mockResolvedValueOnce([])
-    .mockResolvedValueOnce([{ closedAt }])
-    .mockResolvedValueOnce(claimed)
+/** The close transaction; `claimed` are the sessions its guarded claim won. */
+function closeTransaction(claimed: { id: string }[]) {
+  const exam = { id: examId, status: "CLOSED", closedAt }
+  prismaMock.$transaction.mockImplementation(async (callback) =>
+    callback({
+      exam: {
+        updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+        update: vi.fn().mockResolvedValue(exam),
+      },
+      auditLog: prismaMock.auditLog,
+      $queryRaw: vi.fn(async ({ text }: { text: string }) => {
+        if (text.includes("clock_timestamp")) return [{ now: closedAt }]
+        return text.includes("AUTO_SUBMITTED") ? claimed : []
+      }),
+    })
+  )
+}
+
+async function close() {
+  const { POST } = await import("@/app/api/exams/[id]/close/route")
+  return POST(
+    new NextRequest(`http://localhost/api/exams/${examId}/close`, {
+      method: "POST",
+      headers: { origin: "http://localhost:3000" },
+    }),
+    { params: Promise.resolve({ id: examId }) }
+  )
 }
 
 beforeEach(() => {
@@ -41,40 +61,13 @@ beforeEach(() => {
   finalizeMock.finalizeSession.mockResolvedValue(undefined)
 })
 
+// The locking and the claim's guard run against Postgres in
+// exam-lifecycle-sql.test.ts; this covers what the route does with the result.
 describe("POST /api/exams/[id]/close submission race", () => {
-  it("finalizes only sessions returned by the guarded AUTO_SUBMITTED update", async () => {
-    const updateMany = vi.fn().mockResolvedValue({ count: 1 })
-    const findUniqueOrThrow = vi.fn().mockResolvedValue({
-      id: examId,
-      status: "CLOSED",
-    })
-    const queryRaw = closeQueries([{ id: "close-won" }])
-    prismaMock.$transaction.mockImplementation(async (callback) =>
-      callback({
-        exam: { updateMany, findUniqueOrThrow },
-        auditLog: prismaMock.auditLog,
-        $queryRaw: queryRaw,
-      })
-    )
-
-    const { POST } = await import("@/app/api/exams/[id]/close/route")
-    const request = new NextRequest(
-      `http://localhost/api/exams/${examId}/close`,
-      { method: "POST", headers: { origin: "http://localhost:3000" } }
-    )
-    const response = await POST(request, {
-      params: Promise.resolve({ id: examId }),
-    })
-
+  it("finalizes the sessions it claimed", async () => {
+    closeTransaction([{ id: "close-won" }])
+    const response = await close()
     expect(response.status).toBe(200)
-    expect(queryRaw).toHaveBeenCalledTimes(3)
-    const query = queryRaw.mock.calls[2][0]
-    const sql = query.text as string
-    expect(query.values).toEqual(
-      expect.arrayContaining([examId, "IN_PROGRESS", "LOCKED"])
-    )
-    expect(sql).toContain('"status"::text IN')
-    expect(sql).toContain('RETURNING "id"')
     expect(finalizeMock.finalizeSession).toHaveBeenCalledWith(
       expect.objectContaining({ sessionIds: ["close-won"] })
     )
@@ -82,30 +75,8 @@ describe("POST /api/exams/[id]/close submission race", () => {
   })
 
   it("does not finalize sessions already won by submit or the deadline sweeper", async () => {
-    const queryRaw = closeQueries([])
-    prismaMock.$transaction.mockImplementation(async (callback) =>
-      callback({
-        exam: {
-          updateMany: vi.fn().mockResolvedValue({ count: 1 }),
-          findUniqueOrThrow: vi.fn().mockResolvedValue({
-            id: examId,
-            status: "CLOSED",
-          }),
-        },
-        auditLog: prismaMock.auditLog,
-        $queryRaw: queryRaw,
-      })
-    )
-
-    const { POST } = await import("@/app/api/exams/[id]/close/route")
-    const request = new NextRequest(
-      `http://localhost/api/exams/${examId}/close`,
-      { method: "POST", headers: { origin: "http://localhost:3000" } }
-    )
-    const response = await POST(request, {
-      params: Promise.resolve({ id: examId }),
-    })
-
+    closeTransaction([])
+    const response = await close()
     expect(response.status).toBe(200)
     expect(finalizeMock.finalizeSession).toHaveBeenCalledWith(
       expect.objectContaining({ sessionIds: [] })
@@ -121,47 +92,5 @@ describe("POST /api/exams/[id]/close submission race", () => {
       ],
       skipDuplicates: true,
     })
-  })
-
-  it("takes the closing time only after it has locked the open sessions", async () => {
-    // A save is acknowledged while it holds a share lock on its session row,
-    // and dropped at flush time if it was received after submittedAt. A time
-    // read before these locks would therefore discard acknowledged answers.
-    const queryRaw = closeQueries([{ id: "s1" }])
-    const updateMany = vi.fn().mockResolvedValue({ count: 1 })
-    prismaMock.$transaction.mockImplementation(async (callback) =>
-      callback({
-        exam: {
-          updateMany,
-          findUniqueOrThrow: vi.fn().mockResolvedValue({ id: examId }),
-        },
-        auditLog: prismaMock.auditLog,
-        $queryRaw: queryRaw,
-      })
-    )
-
-    const { POST } = await import("@/app/api/exams/[id]/close/route")
-    const response = await POST(
-      new NextRequest(`http://localhost/api/exams/${examId}/close`, {
-        method: "POST",
-        headers: { origin: "http://localhost:3000" },
-      }),
-      { params: Promise.resolve({ id: examId }) }
-    )
-
-    expect(response.status).toBe(200)
-    // The status gate carries no time taken before the locks.
-    expect(updateMany).toHaveBeenCalledWith({
-      where: { id: examId, status: "ACTIVE" },
-      data: { status: "CLOSED" },
-    })
-    const [[lock], [clock], [claim]] = queryRaw.mock.calls
-    expect(lock.text).toMatch(
-      /FROM "ExamSession"[\s\S]*ORDER BY "id"\s+FOR UPDATE/
-    )
-    expect(lock.values).toEqual([examId, "IN_PROGRESS", "LOCKED", "WAITING"])
-    expect(clock.text).toContain("clock_timestamp() AT TIME ZONE 'UTC'")
-    expect(claim.values).toContain(closedAt)
-    expect(claim.values).not.toContain("WAITING")
   })
 })

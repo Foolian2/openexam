@@ -9,6 +9,7 @@ import { StudentResultDocument } from "@/lib/pdf/exam-document"
 import { buildStudentPrintData } from "@/lib/pdf/builders"
 import { conflict, notFound } from "@/lib/api-response"
 import { areResultsVisible } from "@/lib/result-visibility"
+import { isSubmitted } from "@/lib/session-state"
 
 // @react-pdf/renderer needs Node built-ins (Buffer, stream), so the runtime
 // is pinned rather than left to inference.
@@ -50,7 +51,7 @@ export async function GET(request: NextRequest, { params }: Params) {
   }
 
   const { exam } = examSession
-  if (!areResultsVisible(exam)) {
+  if (!isSubmitted(examSession.status) || !areResultsVisible(exam)) {
     return conflict("Ergebnisse sind noch nicht verfügbar")
   }
 

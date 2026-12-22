@@ -1,6 +1,7 @@
 import React from "react"
 import { Text, View } from "@react-pdf/renderer"
 import { pdfStyles, pdfColors } from "./styles"
+import { normalizeExtensions } from "@/lib/file-extensions"
 import { keepTogether } from "./layout"
 import type { QuestionType } from "@/lib/validators/question"
 import type { MCConfig, StudentQuestionConfig } from "@/lib/types/questions"
@@ -214,7 +215,9 @@ export function PdfQuestion({
           )}
           <Text style={[pdfStyles.answerText, { color: pdfColors.muted }]}>
             Datei-Upload (erlaubt:{" "}
-            {(c.allowedExtensions ?? []).join(", ") || "alle"})
+            {normalizeExtensions(c.allowedExtensions ?? []).join(", ") ||
+              "alle"}
+            )
           </Text>
         </View>
       )

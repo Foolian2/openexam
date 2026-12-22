@@ -39,7 +39,7 @@ export async function POST(request: NextRequest, { params }: Params) {
   if (count === 0) {
     return conflict("Nur Entwürfe können veröffentlicht werden")
   }
-  const updated = await prisma.exam.findUnique({ where: { id } })
+  const updated = await prisma.exam.findUniqueOrThrow({ where: { id } })
 
   await createAuditLog({
     action: "EXAM_PUBLISHED",
@@ -50,5 +50,5 @@ export async function POST(request: NextRequest, { params }: Params) {
     ipAddress: getClientIp(request) ?? undefined,
   })
 
-  return NextResponse.json({ exam: updated && toExamResponse(updated) })
+  return NextResponse.json({ exam: toExamResponse(updated) })
 }

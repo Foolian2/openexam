@@ -376,6 +376,7 @@ it.each([
   const record = JSON.parse(store.get(key!)!)
   const body = await (await m.fetch()).json()
 
+  vi.setSystemTime(Date.now() + 60_000)
   m.sendAnswer.mockClear()
   m.fetch.mockResolvedValue({
     ok: true,
@@ -399,9 +400,32 @@ it.each([
   })
 
   expect(screen.getByLabelText<HTMLTextAreaElement>("answer").value).toBe(shown)
-  expect(m.sendAnswer.mock.calls.map(([, content]) => content)).toEqual(
-    offset > 0 ? [] : [{ type: "FREE_TEXT", text: "typed here" }]
+  // Saved under the place the edit had, so that it can't outrank an answer
+  // given after it, in a tab that was replaced and takes the exam back.
+  expect(m.sendAnswer.mock.calls).toEqual(
+    offset > 0
+      ? []
+      : [["q", { type: "FREE_TEXT", text: "typed here" }, record.q.editSeq]]
   )
+})
+
+it("retries an edit under the same clientSeq, and numbers a later edit higher", async () => {
+  await setup()
+  m.sendAnswer.mockResolvedValue(false)
+  m.api.mockResolvedValue({ ok: false, status: 503, message: "Unavailable" })
+  typeAnswer("first")
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(30_000)
+  })
+  const seqs = m.sendAnswer.mock.calls.map(([, , seq]) => seq as number)
+  expect(seqs.length).toBeGreaterThan(1)
+  expect(new Set(seqs).size).toBe(1)
+
+  typeAnswer("second")
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(2000)
+  })
+  expect(m.sendAnswer.mock.lastCall![2]).toBeGreaterThan(seqs[0])
 })
 
 it("retries automatic submission after ten seconds without user interaction", async () => {

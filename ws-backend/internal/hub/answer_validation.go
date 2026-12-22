@@ -120,12 +120,23 @@ func hexEscape(digits []byte) rune {
 	return rune(v)
 }
 
+// textLength counts UTF-16 code units, like JavaScript's String.length, which
+// the REST validator applies the same limits to. Counting bytes refused
+// answers with umlauts or emoji that REST accepts.
+func textLength(s string) int {
+	n := 0
+	for _, r := range s {
+		n += utf16.RuneLen(r)
+	}
+	return n
+}
+
 // stringField decodes into a *string, not string, because encoding/json
 // silently accepts JSON null for a non-pointer string (leaving it "" with no
 // error) — which would let {"text": null} pass as an empty-but-present field.
 func stringField(value map[string]json.RawMessage, key string, max int) (string, bool) {
 	var field *string
-	if json.Unmarshal(value[key], &field) != nil || field == nil || len(*field) > max {
+	if json.Unmarshal(value[key], &field) != nil || field == nil || textLength(*field) > max {
 		return "", false
 	}
 	return *field, true
@@ -142,7 +153,7 @@ func stringSlice(raw json.RawMessage, maxItems, maxItemLength int) bool {
 		return false
 	}
 	for _, value := range *values {
-		if len(value) > maxItemLength {
+		if textLength(value) > maxItemLength {
 			return false
 		}
 	}

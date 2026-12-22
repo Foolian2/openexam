@@ -187,7 +187,11 @@ describe.skipIf(!url)("exam lifecycle against Postgres", () => {
     expect(claimed.submissionType).toBe("TEACHER_FORCED")
   })
   /** Holds a session row lock in an open transaction until `release`. */
-  async function holdSession(id: string, mode: "SHARE" | "UPDATE") {
+  async function holdSession(
+    id: string,
+    mode: "SHARE" | "UPDATE",
+    options?: { timeout: number }
+  ) {
     let locked!: () => void, release!: () => void
     const ready = new Promise<void>((r) => {
         locked = r
@@ -209,7 +213,7 @@ describe.skipIf(!url)("exam lifecycle against Postgres", () => {
           alsoLock
         )
       }
-    })
+    }, options)
     await ready
     return {
       done,
@@ -253,6 +257,20 @@ describe.skipIf(!url)("exam lifecycle against Postgres", () => {
     )
     expect(exam.closedAt).toEqual(session.submittedAt)
   })
+  it("closes although it waits for saves longer than Prisma's default timeout", async () => {
+    const { id } = await db.examSession.create({ data: create() })
+    const save = await holdSession(id, "SHARE", { timeout: 15_000 })
+    const closing = closeViaRoute()
+    // Prisma gives an interactive transaction 5 s; slow saves of a class can
+    // add up to more, and the close must not fail because of them.
+    await new Promise((r) => setTimeout(r, 5_500))
+    save.release()
+    await save.done
+    expect((await closing).status).toBe(200)
+    const session = await db.examSession.findUniqueOrThrow({ where: { id } })
+    expect(session.status).toBe("AUTO_SUBMITTED")
+  }, 20_000)
+
   it("stamps UTC when the database server runs in another time zone", async () => {
     const { id } = await db.examSession.create({ data: create() })
     const zoned = new PrismaClient({

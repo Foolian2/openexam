@@ -42,14 +42,15 @@ vi.mock("@/components/exam-taking/join-exam-form", () => ({
   JoinExamForm: () => null,
 }))
 
+import type { ExamStatus } from "@/generated/prisma/client"
 import { ResultsVisibilityControl } from "@/components/exams/results-visibility-control"
 import { GET as printResult } from "@/app/api/sessions/[id]/print/route"
 import StudentDashboardPage from "@/app/dashboard/student/page"
 import StudentResultPage from "@/app/dashboard/student/results/[sessionId]/page"
 
 type ExamState = {
-  status: string
-  statusBeforeArchive: string | null
+  status: ExamStatus
+  statusBeforeArchive: ExamStatus | null
   showResults: boolean
 }
 
@@ -75,7 +76,10 @@ const examSession = (state: ExamState) => ({
   grades: [{ questionId: "q1", points: 3, maxPoints: 5, feedback: null }],
 })
 
-const released = (status: string, statusBeforeArchive: string | null) => ({
+const released = (
+  status: ExamStatus,
+  statusBeforeArchive: ExamStatus | null
+) => ({
   status,
   statusBeforeArchive,
   showResults: true,
@@ -107,16 +111,20 @@ const downloadPdf = () =>
 async function dashboard(state: ExamState) {
   // Honour the query's `select`, as Prisma would: a status field the page
   // does not ask for must not reach it.
-  prismaMock.examSession.findMany.mockImplementation(async (args) => [
-    {
-      ...examSession(state),
-      exam: Object.fromEntries(
-        Object.entries(exam(state)).filter(
-          ([key]) => args.include.exam.select[key]
-        )
-      ),
-    },
-  ])
+  prismaMock.examSession.findMany.mockImplementation(async (args) => {
+    // Only the ids of submitted sessions, for clearing their leftovers.
+    if (!args.include) return [{ id: "session1" }]
+    return [
+      {
+        ...examSession(state),
+        exam: Object.fromEntries(
+          Object.entries(exam(state)).filter(
+            ([key]) => args.include.exam.select[key]
+          )
+        ),
+      },
+    ]
+  })
   return renderToStaticMarkup(await StudentDashboardPage())
 }
 
@@ -165,7 +173,10 @@ describe.each(HIDDEN)("results of an exam that is %s", (_name, state) => {
 })
 
 describe("ResultsVisibilityControl after releasing results", () => {
-  const badge = (examStatus: string, statusBeforeArchive: string | null) =>
+  const badge = (
+    examStatus: ExamStatus,
+    statusBeforeArchive: ExamStatus | null
+  ) =>
     renderToStaticMarkup(
       createElement(ResultsVisibilityControl, {
         examId: "exam1",

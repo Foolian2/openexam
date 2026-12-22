@@ -222,6 +222,7 @@ export function FileUploadViewer({
       <input
         ref={inputRef}
         type="file"
+        aria-label="Datei auswählen"
         className="hidden"
         accept={accept}
         onChange={(e) => {
