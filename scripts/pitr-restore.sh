@@ -88,7 +88,8 @@ fi
 # about to fetch is only as fresh as the last wal-g push, so this dump is the
 # sole copy of everything committed since then — and the only rollback if the
 # fetched backup turns out to be unusable. Same naming and permissions as
-# scripts/backup.sh (seconds in the name so the two cannot collide).
+# scripts/backup.sh (seconds in the name so the two cannot collide), and the
+# same temporary name until the dump is complete.
 BACKUP_DIR="${BACKUP_DIR:-./backups}"
 umask 077
 mkdir -p "$BACKUP_DIR"
@@ -99,16 +100,17 @@ if [ -e "$safety" ]; then
   exit 1
 fi
 echo "Taking a safety dump..."
-if ! "${COMPOSE[@]}" exec -T postgres pg_dump -U openexam -Fc openexam > "$safety"; then
+partial=$(mktemp "$BACKUP_DIR/.openexam-partial.XXXXXX")
+trap 'rm -f "$partial"' EXIT
+if ! "${COMPOSE[@]}" exec -T postgres pg_dump -U openexam -Fc openexam | cat > "$partial"; then
   echo "ERROR: safety dump failed; nothing was changed." >&2
-  rm -f "$safety"
   exit 1
 fi
-if [ ! -s "$safety" ]; then
+if [ ! -s "$partial" ]; then
   echo "ERROR: empty safety dump $safety; nothing was changed." >&2
-  rm -f "$safety"
   exit 1
 fi
+mv "$partial" "$safety"
 echo "Safety dump: $safety ($(du -h "$safety" | cut -f1))"
 
 echo "Stopping app tier and postgres..."

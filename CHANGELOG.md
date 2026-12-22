@@ -6,8 +6,34 @@ All notable changes to OpenExam are documented here. The format follows
 
 ## [Unreleased]
 
+> **After upgrading:** re-run `scripts/setup-monitoring.sh` if you use the
+> monitoring profile (it moves two cron logs out of `/var/log`), and deploy
+> between exams: with encrypted SFTP backups Postgres is recreated. Exams
+> archived without being marked as graded no longer show results to students;
+> unarchive and mark them as graded to release them.
+
 ### Fixed
 
+- Close and extend exams while many answers are being saved, and never drop an
+  answer that was acknowledged just before the exam closed.
+- Do not auto-submit an exam whose time was extended after a failed automatic
+  submission, and refuse a timeout submission before the stored deadline.
+- Never replay a replaced tab's old answers over newer ones.
+- Answer the clicked question when a duplicated single-choice question is in
+  the same exam, let students confirm an ordering or matching that needs no
+  change, and allow copy and paste inside code answers.
+- Accept allowed file types however they were written (`PDF`, `pdf, docx`).
+- Keep results hidden when an exam is archived before grading is finished.
+- Print long questions and answers across PDF pages instead of cutting them off.
+- Export and list every question bank item exactly once.
+- Sign an account out everywhere on `create-teacher --reset-password`.
+- Make the backup and Postgres connection alerts fire, write the monitoring cron
+  logs where a non-root deploy user can, and keep `max_connections=150` with
+  encrypted SFTP backups.
+- Prune offsite dumps only while a recent one is offsite, and never leave a
+  partial dump that looks complete.
+- Run migrations before replacing containers, so a failed one leaves the running
+  release up, and explain recovery in `rollback.sh`.
 - Stop `deploy.sh` from paging a false critical `ContainerDown` for a web
   replica that the deploy itself replaced. It recreated Prometheus on every
   deploy, right after rolling the app, so the restart dropped the marker that

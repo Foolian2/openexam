@@ -9,7 +9,8 @@ Usage: ./openexam update
 
 Fetches the latest code for the current branch, shows what's new (and
 whether it includes database migrations), pulls, and runs scripts/deploy.sh.
-If the deploy fails, offers to roll back to the images that were running.
+A failed migration leaves the running version in place. If the deploy fails
+later, offers to roll back to the images that were running.
 EOF
 }
 
@@ -54,13 +55,22 @@ cmd_update() {
   # deploy.sh stops on them.
   oe_ensure_legal
 
-  if ui_run "Deploying $(git rev-parse --short HEAD) (builds images, migrates, rolls containers)" ./scripts/deploy.sh; then
+  local status=0
+  ui_run "Deploying $(git rev-parse --short HEAD) (builds images, migrates, rolls containers)" ./scripts/deploy.sh || status=$?
+  if [ "$status" -eq 0 ]; then
     ui_ok "Updated: $running → $(git rev-parse --short HEAD)"
     ui_dim "Rollback if needed: ./scripts/rollback.sh $running"
     return 0
   fi
 
   ui_err "The deploy failed."
+  # deploy.sh's status 3: it stopped at the migration step, so there is nothing
+  # to roll back.
+  if [ "$status" -eq 3 ]; then
+    ui_info "The app containers were not replaced: $running keeps serving, no rollback needed."
+    ui_dim "Next steps are at the end of the deploy output (above, and in $OE_LOG)."
+    exit 1
+  fi
   if docker image inspect "openexam-web:$running" >/dev/null 2>&1; then
     local choice
     ui_select choice "Roll back to the images that were running ($running)?" 0 \

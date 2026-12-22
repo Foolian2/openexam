@@ -20,11 +20,21 @@ chmod 700 "$BACKUP_DIR"
 # a safety dump right before restoring) must not overwrite each other.
 out="$BACKUP_DIR/openexam-$(date +%F-%H%M%S).dump"
 [ ! -e "$out" ] || { echo "ERROR: $out already exists"; exit 1; }
+# Dump under a name no reader of openexam-*.dump matches, and rename only a
+# complete one: a half-written file would be pushed offsite and would pass for
+# a recent backup there. A kill -9 skips the trap, so sweep old leftovers
+# (a day old, not to touch another run's).
+find "$BACKUP_DIR" -name '.openexam-partial.*' -mtime +0 -delete
+partial=$(mktemp "$BACKUP_DIR/.openexam-partial.XXXXXX")
+trap 'rm -f "$partial"' EXIT
+# Through cat, so that a full disk fails the pipeline even if docker does not
+# report its own write errors.
 docker compose -f docker-compose.prod.yml --env-file .env.prod \
-  exec -T postgres pg_dump -U openexam -Fc openexam > "$out"
+  exec -T postgres pg_dump -U openexam -Fc openexam | cat > "$partial"
 
 # Fail loudly on empty dumps rather than silently rotating good ones away.
-[ -s "$out" ] || { echo "ERROR: empty dump $out"; rm -f "$out"; exit 1; }
+[ -s "$partial" ] || { echo "ERROR: empty dump $out"; exit 1; }
+mv "$partial" "$out"
 
 find "$BACKUP_DIR" -name 'openexam-*.dump' -mtime "+$RETENTION_DAYS" -delete
 
