@@ -1,6 +1,8 @@
 "use client"
 
 import { useState } from "react"
+import { X } from "lucide-react"
+import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
 import { Checkbox } from "@/components/ui/checkbox"
@@ -9,6 +11,11 @@ import { Slider } from "@/components/ui/slider"
 import { HelpTip } from "@/components/help-tip"
 import type { FileUploadConfig } from "@/lib/types/questions"
 import { effectiveMaxFileSizeMB, MAX_UPLOAD_MB } from "@/lib/upload-budget"
+import {
+  ALLOWED_EXTENSION_RE,
+  invalidExtensionMessage,
+  normalizeExtensions,
+} from "@/lib/file-extensions"
 
 const COMMON_EXTENSIONS = [".pdf", ".docx", ".xlsx", ".pptx", ".jpg", ".png", ".zip", ".txt", ".py", ".js"]
 
@@ -19,23 +26,29 @@ interface FileUploadEditorProps {
 
 export function FileUploadEditor({ config, onChange }: FileUploadEditorProps) {
   const [customExt, setCustomExt] = useState("")
+  const [customError, setCustomError] = useState("")
+  // A stored list may be unnormalised; any change here writes it back clean.
+  const allowed = normalizeExtensions(config.allowedExtensions)
+  const custom = allowed.filter((e) => !COMMON_EXTENSIONS.includes(e))
 
   function toggleExtension(ext: string) {
-    const current = config.allowedExtensions
-    const updated = current.includes(ext) ? current.filter((e) => e !== ext) : [...current, ext]
+    const updated = allowed.includes(ext) ? allowed.filter((e) => e !== ext) : [...allowed, ext]
     onChange({ ...config, allowedExtensions: updated })
   }
 
   function addCustomExtension(e: React.KeyboardEvent<HTMLInputElement>) {
     if (e.key !== "Enter") return
     e.preventDefault()
-    let ext = customExt.trim().toLowerCase()
-    if (!ext) return
-    if (!ext.startsWith(".")) ext = "." + ext
-    if (!config.allowedExtensions.includes(ext)) {
-      onChange({ ...config, allowedExtensions: [...config.allowedExtensions, ext] })
+    const entered = normalizeExtensions([customExt])
+    if (entered.length === 0) return
+    const valid = entered.filter((ext) => ALLOWED_EXTENSION_RE.test(ext))
+    const invalid = entered.filter((ext) => !ALLOWED_EXTENSION_RE.test(ext))
+    if (valid.length > 0) {
+      onChange({ ...config, allowedExtensions: normalizeExtensions([...allowed, ...valid]) })
     }
-    setCustomExt("")
+    // What could not be added stays in the field, to be corrected.
+    setCustomExt(invalid.join(", "))
+    setCustomError(invalid.map(invalidExtensionMessage).join(". "))
   }
 
   return (
@@ -49,7 +62,7 @@ export function FileUploadEditor({ config, onChange }: FileUploadEditorProps) {
           {COMMON_EXTENSIONS.map((ext) => (
             <label key={ext} className="flex items-center gap-1.5 cursor-pointer">
               <Checkbox
-                checked={config.allowedExtensions.includes(ext)}
+                checked={allowed.includes(ext)}
                 onCheckedChange={() => toggleExtension(ext)}
               />
               <span className="text-xs font-mono">{ext}</span>
@@ -58,15 +71,34 @@ export function FileUploadEditor({ config, onChange }: FileUploadEditorProps) {
         </div>
         <Input
           value={customExt}
-          onChange={(e) => setCustomExt(e.target.value)}
+          onChange={(e) => {
+            setCustomExt(e.target.value)
+            setCustomError("")
+          }}
           onKeyDown={addCustomExtension}
           placeholder="Weitere Erweiterung (Enter)"
+          aria-invalid={customError !== ""}
           className="mt-2"
         />
-        {config.allowedExtensions.some((ext) => !COMMON_EXTENSIONS.includes(ext)) && (
-          <p className="text-xs text-muted-foreground mt-1">
-            Benutzerdefiniert: {config.allowedExtensions.filter((e) => !COMMON_EXTENSIONS.includes(e)).join(", ")}
-          </p>
+        {customError && <p className="text-xs text-destructive mt-1">{customError}</p>}
+        {custom.length > 0 && (
+          <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+            Benutzerdefiniert:
+            {custom.map((ext) => (
+              <Button
+                key={ext}
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-6 font-mono text-xs"
+                aria-label={`${ext} entfernen`}
+                onClick={() => toggleExtension(ext)}
+              >
+                {ext}
+                <X className="h-3 w-3" />
+              </Button>
+            ))}
+          </div>
         )}
       </div>
 

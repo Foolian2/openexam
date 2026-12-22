@@ -9,6 +9,7 @@ import { reportSessionReplaced } from "@/lib/exam-device-client"
 import type { FileUploadConfig } from "@/lib/types/questions"
 import type { FileUploadAnswer } from "@/lib/types/answers"
 import { effectiveMaxFileSizeMB } from "@/lib/upload-budget"
+import { hasAllowedExtension, normalizeExtensions } from "@/lib/file-extensions"
 
 interface FileUploadViewerProps {
   config: FileUploadConfig
@@ -33,14 +34,17 @@ export function FileUploadViewer({
   const [downloading, setDownloading] = useState(false)
   const [dragOver, setDragOver] = useState(false)
   const maxMB = effectiveMaxFileSizeMB(config)
+  const allowed = normalizeExtensions(config.allowedExtensions)
+  // The file dialog only handles the last segment reliably (".gz" for
+  // ".tar.gz"); handleFile checks the full extension.
+  const accept = [
+    ...new Set(allowed.map((ext) => ext.slice(ext.lastIndexOf(".")))),
+  ].join(",")
 
   async function handleFile(file: File) {
     setError("")
-    const ext = "." + file.name.split(".").pop()?.toLowerCase()
-    if (!config.allowedExtensions.includes(ext)) {
-      setError(
-        `Dateityp nicht erlaubt. Erlaubt: ${config.allowedExtensions.join(", ")}`
-      )
+    if (!hasAllowedExtension(file.name, allowed)) {
+      setError(`Dateityp nicht erlaubt. Erlaubt: ${allowed.join(", ")}`)
       return
     }
     if (file.size > maxMB * 1024 * 1024) {
@@ -181,7 +185,7 @@ export function FileUploadViewer({
               Datei hierher ziehen oder klicken
             </p>
             <p className="text-xs text-muted-foreground">
-              {config.allowedExtensions.join(", ")} · max. {maxMB} MB
+              {allowed.join(", ")} · max. {maxMB} MB
             </p>
           </div>
         )}
@@ -219,7 +223,7 @@ export function FileUploadViewer({
         ref={inputRef}
         type="file"
         className="hidden"
-        accept={config.allowedExtensions.join(",")}
+        accept={accept}
         onChange={(e) => {
           const file = e.target.files?.[0]
           if (file) void handleFile(file)

@@ -18,7 +18,8 @@ import {
   sortableKeyboardCoordinates,
 } from "@dnd-kit/sortable"
 import { CSS } from "@dnd-kit/utilities"
-import { GripVertical } from "lucide-react"
+import { Check, GripVertical } from "lucide-react"
+import { Button } from "@/components/ui/button"
 import type {
   MatchingConfig,
   SanitizedMatchingConfig,
@@ -161,6 +162,11 @@ export function MatchingViewer({
     return clientShuffle ? shuffleArray(ids) : ids
   })
 
+  // Row i pairs left item i with the right item in position i.
+  const toAnswer = (order: string[]) => ({
+    matches: left.map((item, i) => ({ leftId: item.id, rightId: order[i] })),
+  })
+
   function handleDragEnd(event: DragEndEvent) {
     const { active, over } = event
     if (!over || active.id === over.id) return
@@ -170,12 +176,7 @@ export function MatchingViewer({
     const newOrder = arrayMove(rightOrder, oldIndex, newIndex)
     setRightOrder(newOrder)
 
-    onChange?.({
-      matches: left.map((item, i) => ({
-        leftId: item.id,
-        rightId: newOrder[i],
-      })),
-    })
+    onChange?.(toAnswer(newOrder))
   }
 
   const rightById = new Map(right.map((r) => [r.id, r]))
@@ -183,12 +184,19 @@ export function MatchingViewer({
     .map((id) => rightById.get(id))
     .filter((item): item is { id: string; text: string } => item !== undefined)
 
+  // The server's shuffle may already show the correct pairs, leaving nothing
+  // to drag. Offered for every unanswered question, so it reveals nothing.
+  const unconfirmed =
+    !readOnly && onChange !== undefined && !answer?.matches.length
+
   return (
     <div className="space-y-2">
       {!readOnly && (
         <p className="text-xs text-muted-foreground">
           Ziehen (oder Pfeiltasten), um jeden rechten Begriff dem linken Begriff
           in derselben Zeile zuzuordnen.
+          {unconfirmed &&
+            " Eine unveränderte Zuordnung zählt erst, wenn sie übernommen wurde."}
         </p>
       )}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -238,6 +246,17 @@ export function MatchingViewer({
           )}
         </div>
       </div>
+      {unconfirmed && (
+        <Button
+          variant="outline"
+          size="sm"
+          type="button"
+          onClick={() => onChange(toAnswer(rightItems.map((r) => r.id)))}
+        >
+          <Check className="mr-1 h-3.5 w-3.5" />
+          Zuordnung so übernehmen
+        </Button>
+      )}
     </div>
   )
 }
