@@ -500,6 +500,28 @@ describe("tab-scoped records", () => {
     })
   })
 
+  it("keeps an adopted record until its answers are stored under this tab", () => {
+    const storage = new EnumerableStorage()
+    const gone = bufferFor(storage, "gone")
+    gone.enqueue("q1", text("essay"))
+    gone.persistNow()
+
+    const setItem = vi.spyOn(storage, "setItem").mockImplementation(() => {
+      throw new Error("QuotaExceededError")
+    })
+    const buffer = bufferFor(storage, "new")
+    buffer.replay(() => {})
+    // Storage is full: the old record is the only copy that would survive a
+    // crash, so it must still be there.
+    expect(storage.read(`${STORAGE_KEY}:gone`)).toEqual({ q1: text("essay") })
+
+    setItem.mockRestore()
+    buffer.persistNow()
+    expect(storage.read(`${STORAGE_KEY}:new`)).toEqual({ q1: text("essay") })
+    // Gone once it is redundant, or a later load would replay stale answers.
+    expect(storage.read(`${STORAGE_KEY}:gone`)).toBeNull()
+  })
+
   it("adopts a record written before records were scoped by tab", () => {
     const storage = new EnumerableStorage()
     storage.setItem(STORAGE_KEY, JSON.stringify({ q1: text("legacy") }))

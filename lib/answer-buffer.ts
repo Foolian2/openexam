@@ -117,6 +117,11 @@ export function createAnswerBuffer<T = unknown>(
   const record = new Map<string, T>()
   const debounceTimers = new Map<string, ReturnType<typeof setTimeout>>()
   let hydrated = false
+  // Records of other tabs whose answers hydrate() took over. Removed only
+  // once this tab's own record is written: until then they are the only
+  // copies that survive a crash. Removed as soon as it is, because a leftover
+  // would replay stale answers over newer ones on a later load.
+  let adoptedKeys: string[] = []
   let retryTimer: ReturnType<typeof setTimeout> | null = null
   let retryRunning = false
   let failedCycles = 0
@@ -127,6 +132,14 @@ export function createAnswerBuffer<T = unknown>(
       if (record.size === 0) options.storage.removeItem(key)
       else
         options.storage.setItem(key, JSON.stringify(Object.fromEntries(record)))
+      // The detached record is no substitute: the new owner can't adopt it.
+      if (replaced) return
+      for (const adopted of adoptedKeys) {
+        options.storage.removeItem(adopted)
+        // Adopted a replaced tab's pre-takeover record; its marker goes too.
+        options.storage.removeItem(`${adopted}${REPLACED_SUFFIX}`)
+      }
+      adoptedKeys = []
     } catch {
       // Storage full/unavailable — autosave via network still applies.
     }
@@ -196,16 +209,8 @@ export function createAnswerBuffer<T = unknown>(
     for (const [questionId, content] of readRecord(keyOf()))
       record.set(questionId, content)
     if (orphans.length === 0) return
+    adoptedKeys = orphans
     persistNow()
-    try {
-      for (const orphan of orphans) {
-        options.storage.removeItem(orphan)
-        // Adopted a replaced tab's pre-takeover record; its marker goes too.
-        options.storage.removeItem(`${orphan}${REPLACED_SUFFIX}`)
-      }
-    } catch {
-      // Adopted entries are persisted under this tab's key either way.
-    }
   }
 
   function schedulePersist(questionId: string) {
