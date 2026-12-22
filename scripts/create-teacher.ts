@@ -13,7 +13,9 @@
  *
  * Idempotent: an existing email is reported and left alone. --reset-password
  * replaces that account's password (and creates its credential row when it
- * only had Microsoft login) without touching its role.
+ * only had Microsoft login) without touching its role. It also signs the
+ * account out everywhere, which needs Redis: if that part fails, the password
+ * is changed all the same and the script exits 1 (run it again).
  *
  * The password comes from the TEACHER_PASSWORD environment variable, never
  * argv, so it doesn't show up in `ps` or shell history. Runs inside the
@@ -130,7 +132,44 @@ export function parseCreateTeacherArgs(
   return { ok: true, options: parsed.data }
 }
 
-export type CreateTeacherResult = "created" | "exists" | "password-reset"
+export type CreateTeacherResult =
+  | "created"
+  | "exists"
+  | "password-reset"
+  // Password changed, but old sessions may survive in Redis.
+  | "password-reset-sessions-kept"
+
+/**
+ * better-auth reads a session from Redis before Postgres, so deleting the rows
+ * alone leaves old cookies working. Returns false if any may have survived.
+ */
+async function purgeSessions(
+  userId: string,
+  deletedTokens: string[]
+): Promise<boolean> {
+  const { redis } = await import("@/lib/redis")
+  const { purgeSessionRedisKeys } = await import("@/lib/session-revocation")
+  // main() reports the failure; without a listener ioredis prints every retry.
+  redis.on("error", () => {})
+  try {
+    // better-auth's own token list too: a rerun after a failed purge has no
+    // rows left to take tokens from.
+    let listed: string[] = []
+    let listRead = true
+    try {
+      const raw = await redis.get(`active-sessions-${userId}`)
+      const entries: { token: string }[] = JSON.parse(raw ?? "[]")
+      listed = entries.map((entry) => entry.token)
+    } catch {
+      listRead = false
+    }
+    const tokens = [...new Set([...deletedTokens, ...listed])]
+    return (await purgeSessionRedisKeys(tokens)) === 0 && listRead
+  } finally {
+    // An open connection would keep the script running.
+    redis.disconnect()
+  }
+}
 
 export async function createTeacher(
   options: CreateTeacherOptions
@@ -150,34 +189,39 @@ export async function createTeacher(
   const password = await hashPassword(options.password)
 
   if (existing) {
+    const { revokeUserSessionsInTx } = await import("@/lib/session-revocation")
     const credential = await prisma.account.findFirst({
       where: { userId: existing.id, providerId: "credential" },
       select: { id: true },
     })
-    await prisma.$transaction([
-      credential
-        ? prisma.account.update({
-            where: { id: credential.id },
-            data: { password },
-          })
-        : prisma.account.create({
-            data: {
-              userId: existing.id,
-              accountId: existing.id,
-              providerId: "credential",
-              password,
-            },
-          }),
+    const tokens = await prisma.$transaction(async (tx) => {
+      if (credential) {
+        await tx.account.update({
+          where: { id: credential.id },
+          data: { password },
+        })
+      } else {
+        await tx.account.create({
+          data: {
+            userId: existing.id,
+            accountId: existing.id,
+            providerId: "credential",
+            password,
+          },
+        })
+      }
       // A reset is also how a locked-out admin gets back in, so a stale
       // unverified flag must not keep them out.
-      prisma.user.update({
+      await tx.user.update({
         where: { id: existing.id },
         data: { emailVerified: true },
-      }),
+      })
       // Sign out everywhere: whoever knew the old password keeps no session.
-      prisma.session.deleteMany({ where: { userId: existing.id } }),
-    ])
-    return "password-reset"
+      return revokeUserSessionsInTx(tx, existing.id)
+    })
+    return (await purgeSessions(existing.id, tokens))
+      ? "password-reset"
+      : "password-reset-sessions-kept"
   }
 
   const name = options.name
@@ -224,6 +268,12 @@ async function main() {
       console.log(
         `Password for ${options.email} reset; its sessions were signed out.`
       )
+      break
+    case "password-reset-sessions-kept":
+      console.error(
+        `error: the password for ${options.email} was changed, but its old sessions could not be removed from Redis and may still work. Make sure Redis is running, then run the same command again.`
+      )
+      process.exitCode = 1
       break
   }
   const { prisma } = await import("@/lib/prisma")

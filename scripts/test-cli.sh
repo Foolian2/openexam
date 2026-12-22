@@ -246,6 +246,21 @@ MOCK
   am_inode=$(stat -c %i "$am_config")
   check "monitoring setup reruns successfully" run_monitoring_fixture
   check "monitoring cron jobs are not duplicated" [ "$(wc -l < "$fixture/crontab" | tr -d ' ')" = 2 ]
+  # Earlier installs redirected into /var/log, which a non-root deploy user
+  # cannot write. Those two lines are replaced; every other entry stays.
+  pitr="$fixture/scripts/pitr-backup.sh"
+  cert="$fixture/scripts/cert-expiry-metric.sh"
+  others="# my own jobs
+0 1 * * * /usr/local/bin/other >> /var/log/other.log 2>&1
+0 4 * * * /mnt$pitr >> /var/log/openexam-pitr-backup.log 2>&1"
+  printf '%s\n' "$others" \
+    "0 4 * * * $pitr >> /var/log/openexam-pitr-backup.log 2>&1" \
+    "17 5 * * * $cert >> /var/log/openexam-cert-expiry.log 2>&1" > "$fixture/crontab"
+  check "monitoring setup upgrades old cron lines" run_monitoring_fixture
+  check "monitoring cron logs are written under the repo" [ "$(cat "$fixture/crontab")" = "$others
+0 4 * * * $pitr >> $fixture/logs/openexam-pitr-backup.log 2>&1
+17 5 * * * $cert >> $fixture/logs/openexam-cert-expiry.log 2>&1" ]
+  check "monitoring setup creates the cron log directory" [ -d "$fixture/logs" ]
   # Re-runs rewrite the config in place: a replaced file would change the
   # bind mount's inode (stale config until recreate) and its group.
   check "monitoring rerun keeps the config inode" [ "$(stat -c %i "$am_config")" = "$am_inode" ]

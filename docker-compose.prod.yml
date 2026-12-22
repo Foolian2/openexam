@@ -333,6 +333,9 @@ services:
       # web tier's SEB_ALLOWED_VERSIONS above actually bakes into the plist —
       # see that script's header comment for the invocation.
       SEB_ALLOWED_VERSIONS: ${SEB_ALLOWED_VERSIONS:-}
+      # For scripts/create-teacher.ts --reset-password, which removes the
+      # account's sessions from Redis. No depends_on: migrations never use it.
+      REDIS_URL: redis://redis:6379
     depends_on:
       postgres:
         condition: service_healthy

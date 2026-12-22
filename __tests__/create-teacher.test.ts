@@ -1,5 +1,22 @@
-import { describe, expect, it } from "vitest"
+import { beforeEach, describe, expect, it, vi } from "vitest"
+
+const { prismaMock, redisMock } = vi.hoisted(() => ({
+  prismaMock: {
+    user: { findUnique: vi.fn() },
+    account: { findFirst: vi.fn() },
+    $transaction: vi.fn(),
+  },
+  redisMock: { get: vi.fn(), del: vi.fn(), on: vi.fn(), disconnect: vi.fn() },
+}))
+
+vi.mock("@/lib/prisma", () => ({ prisma: prismaMock }))
+vi.mock("@/lib/redis", () => ({ redis: redisMock }))
+vi.mock("better-auth/crypto", () => ({
+  hashPassword: vi.fn(async () => "hashed"),
+}))
+
 import {
+  createTeacher,
   MIN_PASSWORD_LENGTH,
   parseCreateTeacherArgs,
 } from "../scripts/create-teacher"
@@ -77,5 +94,67 @@ describe("parseCreateTeacherArgs", () => {
       { TEACHER_PASSWORD: TEST_PW }
     )
     expect(result.ok && result.options.resetPassword).toBe(true)
+  })
+})
+
+describe("createTeacher --reset-password", () => {
+  const options = {
+    email: "a@b.ch",
+    role: "TEACHER" as const,
+    password: TEST_PW,
+    resetPassword: true,
+  }
+  const tx = {
+    account: { update: vi.fn(), create: vi.fn() },
+    user: { update: vi.fn() },
+    session: { findMany: vi.fn(), deleteMany: vi.fn() },
+  }
+  let committed: boolean
+
+  beforeEach(() => {
+    vi.resetAllMocks()
+    committed = false
+    prismaMock.user.findUnique.mockResolvedValue({ id: "user1" })
+    prismaMock.account.findFirst.mockResolvedValue({ id: "account1" })
+    prismaMock.$transaction.mockImplementation(async (run) => {
+      const result = await run(tx)
+      committed = true
+      return result
+    })
+    tx.session.findMany.mockResolvedValue([{ token: "t1" }, { token: "t2" }])
+    redisMock.get.mockResolvedValue(null)
+    redisMock.del.mockImplementation(async () => {
+      // Purging before the commit would let getSession re-read the old rows.
+      expect(committed).toBe(true)
+      return 1
+    })
+  })
+
+  it("removes the Redis session snapshots better-auth reads first", async () => {
+    expect(await createTeacher(options)).toBe("password-reset")
+    expect(tx.session.deleteMany).toHaveBeenCalledWith({
+      where: { userId: "user1" },
+    })
+    expect(redisMock.del.mock.calls).toEqual([["t1"], ["t2"]])
+    // Or the script would not exit.
+    expect(redisMock.disconnect).toHaveBeenCalled()
+  })
+
+  it("also purges the tokens in better-auth's list, so a rerun after a failed purge works", async () => {
+    tx.session.findMany.mockResolvedValue([])
+    redisMock.get.mockResolvedValue(
+      JSON.stringify([{ token: "left-over", expiresAt: 1 }])
+    )
+    expect(await createTeacher(options)).toBe("password-reset")
+    expect(redisMock.get).toHaveBeenCalledWith("active-sessions-user1")
+    expect(redisMock.del.mock.calls).toEqual([["left-over"]])
+  })
+
+  it("says so when Redis is unreachable", async () => {
+    redisMock.get.mockRejectedValue(new Error("ECONNREFUSED"))
+    redisMock.del.mockRejectedValue(new Error("ECONNREFUSED"))
+    expect(await createTeacher(options)).toBe("password-reset-sessions-kept")
+    expect(committed).toBe(true)
+    expect(redisMock.disconnect).toHaveBeenCalled()
   })
 })

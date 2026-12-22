@@ -54,7 +54,11 @@ scrape_configs:
         regex: ".+"
         action: drop
 
+  # honor_labels: the textfile metrics carry their own `job` label (pg_dump,
+  # wal_g in scripts/backup.sh and pitr-backup.sh), which the backup alerts
+  # select on. Without it Prometheus renames that label to exported_job.
   - job_name: node
+    honor_labels: true
     static_configs:
       - targets: ["node-exporter:9100"]
 
