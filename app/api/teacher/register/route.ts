@@ -87,6 +87,7 @@ export async function POST(request: NextRequest) {
             secret: process.env.CAP_SECRET_KEY ?? "",
             response: captchaToken,
           }),
+          signal: AbortSignal.timeout(5000),
         })
         if (res.ok) {
           const data = (await res.json()) as { success?: boolean }

@@ -80,7 +80,8 @@ to 4, or to 3 if you also run monitoring on it.
      `CAP_ADMIN_KEY`) and writes the real `NEXT_PUBLIC_CAP_WIDGET_ENDPOINT` /
      `CAP_SECRET_KEY` into `.env.prod`. No dashboard, no SSH tunnel. It also
      gives the key a class-sized rate limit (600 requests per minute per IP)
-     unless one is already set. Idempotent; after it creates a key you must
+     unless one is already set, and resets the key's secret if Cap would
+     reject the one in `.env.prod` (redeploy afterwards). Idempotent; after it creates a key you must
      redeploy (the widget endpoint is baked into the client bundle at build
      time).
    - a second `deploy.sh` bakes the site key into the web image.
@@ -750,6 +751,31 @@ have worked for years:
 cannot help here. The only path is: restore the pre-upgrade dump into a
 `postgres:16` container, point `infra/postgres/Dockerfile` back at the 16
 digest, and rebuild. Expect to lose everything written since the dump.
+
+## Cap 3 → Cap 4 upgrade
+
+`./openexam update` / `deploy.sh` does it; deploy between exams.
+
+- **Secret:** Cap 4 refuses site-key secrets stored by Cap 3.1.10 or older.
+  `deploy.sh` checks the stored secret and, only if Cap would refuse it, starts
+  Cap 4, resets the secret, writes the new `CAP_SECRET_KEY` to `.env.prod` and
+  then rolls the web tier. The captcha rejects sign-ins for the seconds in
+  between. The site key does not change.
+- **Dashboard:** log in again with `CAP_ADMIN_KEY`. API keys created in the
+  dashboard with an old Cap 3 must be created again.
+- **Client IPs:** Cap 4 ignores forwarding headers until told which one to
+  trust. `infra/cap/settings.json` names `X-Real-IP`, which nginx sets; the file
+  wins over the dashboard on every start. Without it all visitors would share
+  one rate limit.
+- **Privacy:** `ANALYTICS=redis` keeps only hourly totals, as before. Cap 4's
+  default would store the IP address of every solve. `CAP_UPDATE_CHECK=0` turns
+  off its update checks and crash reports to the Cap project.
+- **Browser check:** Cap 4's instrumentation stays off, for existing and new
+  keys. Test it with Safe Exam Browser before turning it on in the dashboard
+  (key → Protection): a false positive locks students out.
+
+**Rolling back:** set the `cap` image back to 3.1.17 and redeploy. It reads
+secrets reset by Cap 4, so nothing else changes. Older Cap 3 images do not.
 
 ## Redis 7 → Valkey migration
 

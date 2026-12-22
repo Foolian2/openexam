@@ -122,6 +122,21 @@ prometheus_sync_config || {
   echo "         the app deploy continues. Check: ${COMPOSE_CMD} ps prometheus" >&2
 }
 
+# Cap 4 refuses site-key secrets stored by Cap 3.1.10 or older: every sign-in
+# and sign-up would fail the captcha until the secret is reset. Bring cap up
+# first, reset it, and let the `up -d` below hand web the new CAP_SECRET_KEY. Anything other
+# than the hash of the current secret counts, so an interrupted run heals too.
+site_key=$(env_get NEXT_PUBLIC_CAP_WIDGET_ENDPOINT .env.prod | cut -d/ -f3)
+if [ -n "$site_key" ] && [ -n "$("${COMPOSE[@]}" ps -q redis 2>/dev/null)" ]; then
+  cap_hash=$("${COMPOSE[@]}" exec -T redis valkey-cli hget "cap:key:${site_key}" secretHash 2>/dev/null | tr -d '\r\n' || true)
+  want_hash="sha256:$(printf '%s' "$(env_get CAP_SECRET_KEY .env.prod)" | sha256sum | cut -d' ' -f1)"
+  if [ -n "$cap_hash" ] && [ "$cap_hash" != "$want_hash" ]; then
+    echo "Resetting the Cap site key's secret (cap would reject the one in .env.prod)..."
+    "${COMPOSE[@]}" up -d --wait --wait-timeout 120 cap
+    OE_CAP_FROM_DEPLOY=1 ./scripts/create-cap-site-key.sh
+  fi
+fi
+
 "${COMPOSE[@]}" up -d --remove-orphans
 
 # Belt-and-suspenders: web already depends on migrate completing successfully,

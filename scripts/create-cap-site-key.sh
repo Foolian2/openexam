@@ -7,11 +7,14 @@
 #
 # Requires the stack to be up (cap + redis running) and .env.prod to exist.
 # Idempotent: if the site key already baked into .env.prod is registered in
-# cap, no key is created. Either way the key gets a class-sized rate limit if
+# cap, no key is created. Its secret is reset if cap would reject the one in
+# .env.prod: Cap 4 refuses secrets stored by Cap 3.1.10 or older. The site
+# key itself stays. Either way the key gets a class-sized rate limit if
 # it has none yet (see CAP_RATELIMIT_* below); a limit already set, e.g. in
 # cap's dashboard, is left alone, and so is a dashboard global limit that
 # already admits at least that rate. After a NEW key, REDEPLOY — the widget
-# endpoint is baked into the web image at build time:
+# endpoint is baked into the web image at build time — and after a reset
+# SECRET too, so web picks it up (deploy.sh does both by itself on an upgrade):
 #   ./scripts/create-cap-site-key.sh && ./scripts/deploy.sh
 #
 # Development (`./openexam install local` with the real captcha): point it at
@@ -59,14 +62,18 @@ fi
 # Exported and passed to docker by NAME, so the value never appears on a
 # command line (/proc/<pid>/cmdline) — the convention the rest of the CLI keeps.
 CAP_ADMIN_KEY=$(env_get CAP_ADMIN_KEY "$ENV_FILE")
-export CAP_ADMIN_KEY
+CAP_SECRET_KEY=$(env_get CAP_SECRET_KEY "$ENV_FILE")
+export CAP_ADMIN_KEY CAP_SECRET_KEY
+# What cap has on file for the key's secret; empty when the key is new.
+CAP_STORED_HASH=$("${COMPOSE[@]}" exec -T redis valkey-cli hget "cap:key:${site_key}" secretHash 2>/dev/null | tr -d '\r\n')
+export CAP_STORED_HASH
 out=$(mktemp); chmod 600 "$out"; trap 'rm -f "$out" "$err"' EXIT
 err=$(mktemp); chmod 600 "$err"
 
 # The cap container is bun-based (its entrypoint runs `bun run …`), so its own
 # bun does the admin API calls — no extra tooling on the host or in other
 # containers. The site key/secret are written to a 0600 temp file, never echoed.
-if ! docker exec -e CAP_ADMIN_KEY -e CAP_CREATE="$create" -e CAP_SITE_KEY="$site_key" \
+if ! docker exec -e CAP_ADMIN_KEY -e CAP_SECRET_KEY -e CAP_STORED_HASH -e CAP_CREATE="$create" -e CAP_SITE_KEY="$site_key" \
   -e CAP_RATELIMIT_MAX="$CAP_RATELIMIT_MAX" -e CAP_RATELIMIT_MS="$CAP_RATELIMIT_MS" \
   "$cap_id" bun -e '
   const base = "http://localhost:3000";
@@ -85,11 +92,14 @@ if ! docker exec -e CAP_ADMIN_KEY -e CAP_CREATE="$create" -e CAP_SITE_KEY="$site
     const r = await fetch(`${base}/server/keys`, {
       method: "POST",
       headers,
-      // Cap >= 3.1.12 defaults new keys to "hashwx", which needs
-      // @cap.js/widget >= 0.1.58; the widget pinned in
-      // components/auth/cap-widget.tsx is older, so ask for the protocol it
-      // solves (the one every key created before 3.1.12 already uses).
-      body: JSON.stringify({ name: "openexam", protocol: "sha256-pow" }),
+      // Both differ from the Cap 4 defaults, so that new keys behave like the
+      // ones existing installs already have:
+      // - sha256-pow also solves without WebAssembly; the default, hashwx,
+      //   cannot.
+      // - instrumentation makes Cap refuse browsers that fail its environment
+      //   check. Not verified against Safe Exam Browser yet, where a false
+      //   positive would lock students out of an exam.
+      body: JSON.stringify({ name: "openexam", protocol: "sha256-pow", instrumentation: false }),
     });
     const keys = await r.json();
     if (!keys.siteKey) { console.error("key creation failed:", JSON.stringify(keys)); process.exit(1); }
@@ -100,6 +110,19 @@ if ! docker exec -e CAP_ADMIN_KEY -e CAP_CREATE="$create" -e CAP_SITE_KEY="$site
   const current = await (await fetch(`${base}/server/keys/${siteKey}`, { headers })).json();
   if (!current.key) { console.error("reading key failed:", JSON.stringify(current)); process.exit(1); }
   const config = current.key.config;
+  // Reset the secret when it is in the old format, or when it is not the one
+  // in the env file (e.g. an earlier run was interrupted before writing it).
+  const stored = process.env.CAP_STORED_HASH;
+  const expected = "sha256:" + new Bun.CryptoHasher("sha256").update(process.env.CAP_SECRET_KEY).digest("hex");
+  if (secretKey === "-" &&
+      (current.key.secretOutdated || (stored.startsWith("sha256:") && stored !== expected))) {
+    const r = await (await fetch(`${base}/server/keys/${siteKey}/rotate-secret`, { method: "POST", headers })).json();
+    if (!r.secretKey) { console.error("resetting the secret failed:", JSON.stringify(r)); process.exit(1); }
+    secretKey = r.secretKey;
+    // Printed right away: the old secret is gone, so the new one must reach the
+    // env file even if a later step fails.
+    console.log(`secret ${secretKey}`);
+  }
   const wantMax = Number(process.env.CAP_RATELIMIT_MAX);
   const wantMs = Number(process.env.CAP_RATELIMIT_MS);
   let limit = "kept";
@@ -132,13 +155,24 @@ if ! docker exec -e CAP_ADMIN_KEY -e CAP_CREATE="$create" -e CAP_SITE_KEY="$site
     config.ratelimitDuration = wantMs;
     limit = "set";
   }
-  console.log(`${siteKey} ${secretKey} ${limit} ${config.ratelimitMax} ${config.ratelimitDuration}`);
+  console.log(`key ${siteKey} ${secretKey} ${limit} ${config.ratelimitMax} ${config.ratelimitDuration}`);
 ' > "$out" 2>"$err"; then
+  failed=1
+else
+  failed=0
+fi
+
+reset_secret=$(sed -n 's/^secret //p' "$out")
+if [ -n "$reset_secret" ]; then
+  env_set CAP_SECRET_KEY "$reset_secret" "$ENV_FILE"
+  echo "Reset the secret of site key $site_key and wrote CAP_SECRET_KEY to $ENV_FILE."
+fi
+if [ "$failed" = 1 ]; then
   cat "$err" >&2
   exit 1
 fi
 
-read -r new_site_key new_secret_key limit_state limit_max limit_ms < "$out"
+read -r _ new_site_key new_secret_key limit_state limit_max limit_ms < <(grep '^key ' "$out")
 limit_note="rate limit ${limit_max} requests per $((limit_ms / 1000)) s per IP"
 if [ "$limit_state" = set ]; then
   limit_note="set its $limit_note"
@@ -150,6 +184,13 @@ fi
 
 if [ "$create" = 0 ]; then
   echo "site key $site_key already registered in cap; $limit_note."
+  if [ -n "$reset_secret" ] && [ "${OE_CAP_FROM_DEPLOY:-0}" != 1 ]; then
+    if [ "$ENV_FILE" = .env.prod ]; then
+      echo "Redeploy so the web tier uses the new secret: ./scripts/deploy.sh"
+    else
+      echo "Restart \`pnpm dev\` so it uses the new secret."
+    fi
+  fi
   exit 0
 fi
 

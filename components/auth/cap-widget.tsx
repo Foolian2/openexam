@@ -64,8 +64,8 @@ export function CapWidget({ onSolve }: { onSolve: (token: string) => void }) {
           Regenerate the hash on every version bump:
           curl -fsSL <url> | openssl dgst -sha384 -binary | openssl base64 -A */}
       <script
-        src="https://cdn.jsdelivr.net/npm/@cap.js/widget@0.1.56"
-        integrity="sha384-3XYrD0wPJOSDE3gyujsOnx3hLyGU764cN7C6sfwVd8aL7UP4xNhPooe35mFK8wFP"
+        src="https://cdn.jsdelivr.net/npm/cap-widget@0.1.69/cap.min.js"
+        integrity="sha384-rUhgADsCWGL/OZbESx5emY1HFSQQ0XjeitUhXJi7xgRGT5u0tKKQ3jaxc3Lnfwq8"
         crossOrigin="anonymous"
         async
       />

@@ -542,13 +542,12 @@ services:
   # rather than publishing a port directly, so the admin dashboard stays
   # unreachable from the internet (SSH-tunnel only).
   cap:
-    # Held on Cap 3.x: 4.0 needs a manual migration (site secrets re-hashed, so
-    # /siteverify returns 403 until each key's secret is reset; v3 dashboard
-    # sessions and API keys stop working, which breaks
-    # scripts/create-cap-site-key.sh; events need a /usr/src/app/data volume)
-    # and adds bot detection that must be tested against Safe Exam Browser
-    # first. https://trycap.dev/guide/capd/migrate-v3-v4.html
-    image: tiago2/cap:3.1.17@sha256:b47424a1b4ab3e6e7205ba1ed35fa25c8817c78bf0a82a0c7dac5d3393167a03
+    # Cap 4 rejects site-key secrets created by Cap 3.1.10 or older
+    # (/siteverify answers 403 until the secret is reset). scripts/deploy.sh
+    # detects that and has scripts/create-cap-site-key.sh reset it before the
+    # web tier rolls.
+    # https://trycap.dev/guide/capd/migrate-v3-v4.html
+    image: tiago2/cap:4.1.5@sha256:5d805b6aefe067d12e010424e4fa2fb9642f5c6bd3821a43b246be88fe63188d
     restart: unless-stopped
     deploy:
       resources:
@@ -561,6 +560,16 @@ services:
       REDIS_URL: redis://redis:6379
       REDIS_PREFIX: "cap:"
       CORS_ORIGIN: ${NEXT_PUBLIC_BASE_URL}
+      # Hourly totals in Valkey, as Cap 3 kept them. Cap 4's default (duckdb)
+      # would store an event with the visitor's IP address for every solve,
+      # i.e. a new store of student data, and would need a data volume.
+      ANALYTICS: redis
+      # No update checks or crash reports to updates.trycap.dev.
+      CAP_UPDATE_CHECK: "0"
+      # Cap 4 ignores forwarding headers unless told which one to trust; without
+      # this every visitor shares nginx's address and so one rate-limit bucket.
+      # nginx overwrites X-Real-IP with $remote_addr (nginx/nginx.conf).
+      CAP_SETTINGS_FILE: /etc/cap/settings.json
       # Not read by cap itself — cap learns its site keys from Redis. It is
       # here purely so the healthcheck below can derive which key to ask for.
       # Deliberately the widget endpoint rather than a separate CAP_SITE_KEY:
@@ -569,6 +578,8 @@ services:
       # rotation and the healthcheck would probe a key that no longer exists.
       # One source of truth, parsed where it is used.
       NEXT_PUBLIC_CAP_WIDGET_ENDPOINT: ${NEXT_PUBLIC_CAP_WIDGET_ENDPOINT}
+    volumes:
+      - ./infra/cap/settings.json:/etc/cap/settings.json:ro
     depends_on:
       redis:
         condition: service_healthy
