@@ -181,4 +181,16 @@ describe("late join after Start", () => {
       new Date("2030-01-01T12:09:00Z")
     )
   })
+
+  it("does not start a WAITING session once the exam is closed", async () => {
+    // The exam was still ACTIVE when the request read it.
+    m.exam.findUnique.mockResolvedValue(examRow({ status: "ACTIVE" }))
+    m.session.findUnique.mockResolvedValue({ id: "s1", status: "WAITING" })
+    const tx = txWith("CLOSED")
+    tx.$queryRaw.mockResolvedValue([]) // no ACTIVE exam left to lock
+    const { POST } = await import("@/app/api/sessions/route")
+    const res = await POST(join())
+    expect(res.status).toBe(409)
+    expect(tx.examSession.updateMany).not.toHaveBeenCalled()
+  })
 })

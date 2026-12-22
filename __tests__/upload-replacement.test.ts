@@ -57,10 +57,10 @@ const config = {
   allowedExtensions: [".pdf"],
   instructions: "",
 }
-function upload() {
+function upload(fileName = "replacement.pdf") {
   const form = new FormData()
   form.append("questionId", "q1")
-  form.append("file", new File(["new attachment"], "replacement.pdf"))
+  form.append("file", new File(["new attachment"], fileName))
   return POST(
     new NextRequest("https://localhost/upload", { method: "POST", body: form }),
     { params: Promise.resolve({ id: "s1" }) }
@@ -165,5 +165,47 @@ describe("replacement upload durability", () => {
     expect(mocks.advisoryLock.mock.calls[0]).toContain("answer-upload:s1")
     // The insert runs on the transaction client, inside the lock.
     expect(mocks.store.mock.calls[0][4]).toBeDefined()
+  })
+})
+
+// Stored questions are not migrated, so the route has to read whatever an
+// editor, API call or import put into allowedExtensions.
+describe("allowed extensions of stored configs", () => {
+  function allow(...allowedExtensions: string[]) {
+    mocks.question.mockResolvedValue({
+      id: "q1",
+      examId: "e1",
+      type: "FILE_UPLOAD",
+      config: { ...config, allowedExtensions },
+    })
+  }
+
+  it.each([
+    ["PDF", "work.pdf"],
+    ["pdf", "work.pdf"],
+    [".PDF", "Work.PDF"],
+    [".pdf, docx", "work.docx"],
+    [".tar.gz", "work.tar.gz"],
+  ])("accepts for %j the file %s", async (entry, fileName) => {
+    allow(entry)
+    const res = await upload(fileName)
+    expect(res.status).toBe(200)
+    // The key still ends in the last segment only.
+    const ext = fileName.split(".").pop()!.toLowerCase()
+    expect((await res.json()).fileKey).toMatch(
+      new RegExp(`^sessions/s1/q1/[0-9a-f-]{36}\\.${ext}$`)
+    )
+  })
+
+  it.each([
+    [".pdf", "work.docx"],
+    [".pdf", "pdf"],
+    [".tar.gz", "work.gz"],
+    [".pdf, docx", "work.pdf, docx"],
+  ])("refuses for %j the file %s", async (entry, fileName) => {
+    allow(entry)
+    const res = await upload(fileName)
+    expect(res.status).toBe(422)
+    expect(mocks.store).not.toHaveBeenCalled()
   })
 })

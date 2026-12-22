@@ -132,17 +132,25 @@ cd /opt/openexam && ./openexam update     # or: git pull && ./scripts/deploy.sh
 
 `./openexam update` shows the incoming commits first (and warns when they
 include migrations), pulls with `--ff-only`, runs `deploy.sh`, and offers
-`scripts/rollback.sh <the tag that was running>` if the deploy fails.
+`scripts/rollback.sh <the tag that was running>` if the deploy fails after the
+migrations.
 
 `deploy.sh` builds the images, applies pending Prisma migrations, rolls the
 containers, and reloads nginx (required: nginx resolves the web replicas' IPs
 at startup, and they change when containers are replaced).
 
+The migrations run first, on their own, while the previous `web` and
+`ws-backend` keep serving. If one fails, `deploy.sh` stops with exit status 3
+without replacing them ("Failed migrations" below). The old code therefore
+runs against the new schema until the roll is done, and writes while a
+migration runs: keep migrations expand-contract (see "Rolling back") and do
+not deploy during an exam.
+
 It refuses to run with a dirty working tree. Images are tagged with the
 deployed commit's short SHA (`openexam-web:a1b2c3d`), `:latest` is moved to
-match, the tag is appended to `.deploy-history`, and all but the last five
-builds are untagged. That surviving previous image is what makes the next
-section possible.
+match once the migrations have succeeded, the tag is appended to
+`.deploy-history`, and all but the last five builds are untagged. That
+surviving previous image is what makes the next section possible.
 
 ### Recreating single containers by hand
 
@@ -211,6 +219,37 @@ one-way door.
 Rollback does not touch the database, and it does not touch `postgres` — see
 that service's comment in `docker-compose.prod.yml`. `.deploy-history` is left
 alone, so `./scripts/deploy.sh` rolls forward again whenever you are ready.
+
+### Failed migrations
+
+Prisma records a failed migration and then refuses every further
+`prisma migrate deploy` (error P3009), in older images too. Since `web` waits
+for that step, no `web` container can be created until the record is cleared.
+Containers that are already running are not affected, so after a failed
+`deploy.sh` there is normally nothing to roll back.
+
+1. Check what the migration left behind. Prisma runs the file **statement by
+   statement**: everything before the failing statement is still applied. Only
+   the file's own `BEGIN … COMMIT` blocks are all-or-nothing (and a failure
+   inside one is reported as "current transaction is aborted"; the Postgres
+   log has the real error). Compare `prisma/migrations/<name>/migration.sql`
+   with the database and undo the applied part by hand, or restore from backup.
+2. Mark it as rolled back, with the command `deploy.sh` / `rollback.sh` print:
+
+   ```bash
+   IMAGE_TAG=<tag> docker compose -f docker-compose.prod.yml --env-file .env.prod \
+     run --rm --no-deps migrate pnpm prisma migrate resolve --rolled-back <name>
+   ```
+
+   (add `-f docker-compose.sftp.yml` with encrypted SFTP backups)
+
+3. Fix the migration (or the data it tripped over), commit, and run
+   `./scripts/deploy.sh` again.
+
+If the site is down and you need the previous release back,
+`./scripts/rollback.sh --resolve-failed-migration` does step 2 and then starts
+the last successfully deployed release. Without the flag `rollback.sh` refuses
+while a failed migration is recorded.
 
 ### One-time: the Better Auth 1.7 account-identity migration
 
@@ -360,7 +399,10 @@ file. Commands that leave the profile off are unaffected.
    ```
    Brings up every monitoring service, renders Alertmanager's config from
    `.env.prod`'s SMTP_* values, and installs the PITR + cert-expiry cron
-   lines. Prints the SSH-tunnel commands for each dashboard on success.
+   lines. Their logs go to `logs/` in the repository; lines from earlier
+   versions, which wrote to `/var/log` (not writable for a non-root deploy
+   user, so the job never ran), are replaced on a re-run. Prints the
+   SSH-tunnel commands for each dashboard on success.
    The rendered config is mode `0640`, owned by the setup user, and placed
    in the dedicated `openexam-monitoring` group — created on the first run
    (the one step that may ask for sudo; re-runs reuse it) and recorded as
@@ -414,7 +456,8 @@ ssh -L 9090:localhost:9090 -L 9093:localhost:9093 -L 3001:localhost:3001 -L 8001
 
 Alertmanager emails `ALERT_EMAIL_TO` for: any container down for 2+ minutes,
 disk <15% free, Postgres connections >80% of `max_connections`, a stale
-wal-g or pg_dump backup (no success recorded in >25h), a TLS cert expiring
+wal-g or pg_dump backup (no success recorded in >25h, or none at all for 26h;
+wal-g only where PITR is configured), a TLS cert expiring
 in <14 days, and nginx active connections approaching the ~2072-connection
 ceiling `nginx.conf` documents — plus the SLO and application alerts below.
 See `monitoring/prometheus/rules/alerts.yml` for the exact rules. This is the
@@ -914,7 +957,8 @@ The recovery sheet holds the encryption key; the SSH credential is replaced.
 Postgres does not wait for the tunnel: it starts even if the backup host is
 down or its host key changed. `archive_command` then fails and Postgres
 retries, keeping unarchived WAL in `pg_wal` (watch disk space); the nightly
-`pitr-backup.sh` fails and `WalGBackupStale` fires after 25 h. Check
+`pitr-backup.sh` fails and `WalGBackupStale` fires after 25 h
+(`WalGBackupNeverSucceeded` after 26 h if none ever worked). Check
 `docker compose ... ps walg-sftp` (its healthcheck needs an SSH banner from
 the far end of the forward) and `logs walg-sftp`.
 
@@ -1086,13 +1130,15 @@ server setup" above). `./openexam backup-offsite` (also offered by
 - Cron, installed by `scripts/install-cron.sh` once `.rclone.conf` exists:
 
   ```cron
-  0 3 * * *  /opt/openexam/scripts/backup.sh >> /var/log/openexam-backup.log 2>&1
-  15 3 * * * /opt/openexam/scripts/offsite.sh push >> /var/log/openexam-offsite.log 2>&1
+  0 3 * * *  /opt/openexam/scripts/backup.sh >> /opt/openexam/logs/openexam-backup.log 2>&1
+  15 3 * * * /opt/openexam/scripts/offsite.sh push >> /opt/openexam/logs/openexam-offsite.log 2>&1
   ```
 
   `push` skips dumps younger than an hour (`--min-age 1h`, so it never
   ships one still being written) and deletes remote dumps older than
-  `OFFSITE_RETENTION_DAYS` (default 30).
+  `OFFSITE_RETENTION_DAYS` (default 30) — only while a younger dump is
+  offsite. Otherwise it deletes nothing and exits non-zero; cron only writes
+  that to the log, so look there.
 - `./openexam backup` takes a dump and pushes it right away;
   `./openexam restore --from-offsite` restores one.
 

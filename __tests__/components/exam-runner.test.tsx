@@ -7,6 +7,13 @@ const m = vi.hoisted(() => ({
   sendIntegrityEvent: vi.fn(),
   fetch: vi.fn(),
   api: vi.fn(),
+  // The props the runner last gave useExamSocket, to deliver server pushes.
+  socketProps: {} as {
+    onTimerSync: (data: {
+      effectiveEndTime: string | null
+      serverNow: string
+    }) => void
+  },
 }))
 const router = { push: m.push }
 const socket = {
@@ -16,7 +23,12 @@ const socket = {
 }
 vi.mock("next/navigation", () => ({ useRouter: () => router }))
 vi.mock("next-themes", () => ({ useTheme: () => ({ theme: "system" }) }))
-vi.mock("@/hooks/use-exam-socket", () => ({ useExamSocket: () => socket }))
+vi.mock("@/hooks/use-exam-socket", () => ({
+  useExamSocket: (props: typeof m.socketProps) => {
+    m.socketProps = props
+    return socket
+  },
+}))
 vi.mock("@/hooks/use-integrity-monitor", () => ({
   useIntegrityMonitor: () => {},
 }))
@@ -63,6 +75,7 @@ vi.mock("@/components/questions/viewer/viewer-registry", () => ({
     />
   ),
 }))
+import { toast } from "sonner"
 import { ExamRunner } from "@/components/exam-taking/exam-runner"
 import { TooltipProvider } from "@/components/ui/tooltip"
 
@@ -338,8 +351,81 @@ it("persists the pending buffer on unmount before tearing it down", async () => 
   // record is scoped to this tab (openexam:pending:<session>:<tab>).
   const key = [...store.keys()].find((k) => k.startsWith("openexam:pending:s:"))
   expect(JSON.parse((key && store.get(key)) ?? "null")).toEqual({
-    q: { type: "FREE_TEXT", text: "Typed late" },
+    q: {
+      type: "FREE_TEXT",
+      text: "Typed late",
+      editSeq: expect.any(Number),
+    },
   })
+})
+
+it.each([
+  ["keeps the server's newer answer", 1, "improved elsewhere"],
+  ["restores an edit the server never got", -1, "typed here"],
+])("%s when a tab is opened again", async (_name, offset, shown) => {
+  const store = new Map<string, string>()
+  const storage = {
+    getItem: (k: string) => store.get(k) ?? null,
+    setItem: (k: string, v: string) => void store.set(k, v),
+    removeItem: (k: string) => void store.delete(k),
+  }
+  await setup(false, storage)
+  typeAnswer("typed here")
+  cleanup()
+  const key = [...store.keys()].find((k) => k.startsWith("openexam:pending:s:"))
+  const record = JSON.parse(store.get(key!)!)
+  const body = await (await m.fetch()).json()
+
+  vi.setSystemTime(Date.now() + 60_000)
+  m.sendAnswer.mockClear()
+  m.fetch.mockResolvedValue({
+    ok: true,
+    json: async () => ({
+      ...body,
+      answers: [
+        {
+          questionId: "q",
+          content: { type: "FREE_TEXT", text: "improved elsewhere" },
+          clientSeq: record.q.editSeq + offset,
+        },
+      ],
+    }),
+  })
+  await act(async () => {
+    render(
+      <TooltipProvider>
+        <ExamRunner sessionId="s" examId="e" sebRequired={false} />
+      </TooltipProvider>
+    )
+  })
+
+  expect(screen.getByLabelText<HTMLTextAreaElement>("answer").value).toBe(shown)
+  // Saved under the place the edit had, so that it can't outrank an answer
+  // given after it, in a tab that was replaced and takes the exam back.
+  expect(m.sendAnswer.mock.calls).toEqual(
+    offset > 0
+      ? []
+      : [["q", { type: "FREE_TEXT", text: "typed here" }, record.q.editSeq]]
+  )
+})
+
+it("retries an edit under the same clientSeq, and numbers a later edit higher", async () => {
+  await setup()
+  m.sendAnswer.mockResolvedValue(false)
+  m.api.mockResolvedValue({ ok: false, status: 503, message: "Unavailable" })
+  typeAnswer("first")
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(30_000)
+  })
+  const seqs = m.sendAnswer.mock.calls.map(([, , seq]) => seq as number)
+  expect(seqs.length).toBeGreaterThan(1)
+  expect(new Set(seqs).size).toBe(1)
+
+  typeAnswer("second")
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(2000)
+  })
+  expect(m.sendAnswer.mock.lastCall![2]).toBeGreaterThan(seqs[0])
 })
 
 it("retries automatic submission after ten seconds without user interaction", async () => {
@@ -369,3 +455,226 @@ it("cancels a scheduled submission retry on unmount", async () => {
   })
   expect(m.api).toHaveBeenCalledTimes(1)
 })
+
+it("strips characters the database cannot store before saving", async () => {
+  await setup()
+  typeAnswer("a\u0000b \ud83d\ude00")
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(1000)
+  })
+  expect(m.sendAnswer).toHaveBeenCalledWith(
+    "q",
+    { type: "FREE_TEXT", text: "ab \ud83d\ude00" },
+    expect.any(Number)
+  )
+})
+
+// Lets every later load and status poll report this deadline.
+function serveDeadline(endTime: number, status = "IN_PROGRESS") {
+  const loaded = m.fetch.getMockImplementation() as () => Promise<{
+    json: () => Promise<{ session: object }>
+  }>
+  m.fetch.mockImplementation(async () => {
+    const data = await (await loaded()).json()
+    return {
+      ok: true,
+      json: async () => ({
+        ...data,
+        session: {
+          ...data.session,
+          status,
+          effectiveEndTime: new Date(endTime).toISOString(),
+        },
+      }),
+    }
+  })
+}
+
+// The teacher grants time and the push arrives over the socket.
+function pushDeadline(endTime: number) {
+  serveDeadline(endTime)
+  act(() =>
+    m.socketProps.onTimerSync({
+      effectiveEndTime: new Date(endTime).toISOString(),
+      serverNow: new Date().toISOString(),
+    })
+  )
+}
+
+async function advance(ms: number) {
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(ms)
+  })
+}
+
+const submitCalls = () =>
+  m.api.mock.calls.filter(([url]) => String(url).endsWith("/submit"))
+
+it("disarms the pending auto-submit retry when a timer push extends the deadline", async () => {
+  await setup(true)
+  expect(submitCalls()).toHaveLength(1)
+  pushDeadline(Date.now() + 60_000)
+  m.api.mockResolvedValue({ ok: true, data: {} })
+  await advance(40_000)
+  expect(submitCalls()).toHaveLength(1)
+  expect(m.push).not.toHaveBeenCalled()
+  // ... and the new deadline submits on its own.
+  await advance(21_000)
+  expect(submitCalls()).toHaveLength(2)
+  expect(submitCalls()[1][1].body).toMatchObject({ reason: "timeout" })
+  expect(m.push).toHaveBeenCalledWith("/exam/e/complete")
+})
+
+it("starts a fresh retry budget when the status poll reports an extension", async () => {
+  await setup(true)
+  for (let attempt = 0; attempt < 6; attempt++) await advance(11_000)
+  expect(submitCalls()).toHaveLength(5)
+  serveDeadline(Date.now() + 60_000)
+  await advance(61_000)
+  expect(submitCalls()).toHaveLength(6)
+  for (let attempt = 0; attempt < 6; attempt++) await advance(11_000)
+  expect(submitCalls()).toHaveLength(10)
+})
+
+it("takes over a deadline extended while the session is locked", async () => {
+  await setup(true)
+  serveDeadline(Date.now() + 600_000, "LOCKED")
+  // The poll learns of it within 19s; one retry may still precede it.
+  await advance(19_000)
+  const before = submitCalls().length
+  await advance(40_000)
+  expect(submitCalls()).toHaveLength(before)
+})
+
+it("drops an auto-submit whose deadline moved while answers were draining", async () => {
+  await setup()
+  const saved = deferred<boolean>()
+  m.sendAnswer.mockReturnValue(saved.promise)
+  typeAnswer("essay")
+  await advance(3_600_000)
+  pushDeadline(Date.now() + 60_000)
+  await act(async () => {
+    saved.resolve(true)
+  })
+  expect(submitCalls()).toHaveLength(0)
+  expect(screen.getByLabelText("answer")).toHaveValue("essay")
+  expect(
+    screen.getAllByRole("button", { name: "Abgeben" })[0]
+  ).not.toBeDisabled()
+  await advance(61_000)
+  expect(submitCalls()).toHaveLength(1)
+})
+
+// The server's refusal of a "timeout" submit whose deadline is not reached.
+function refusal(endTime: number, serverNow: number) {
+  return {
+    ok: false,
+    status: 409,
+    code: "DEADLINE_NOT_REACHED",
+    message: "Die Prüfungszeit ist noch nicht abgelaufen.",
+    payload: {
+      effectiveEndTime: new Date(endTime).toISOString(),
+      serverNow: new Date(serverNow).toISOString(),
+    },
+  }
+}
+
+it("carries on with the exam when the server says the time was extended", async () => {
+  await setup()
+  typeAnswer("essay")
+  await advance(1_000)
+  // The client never heard of the grant: push and polls still showed the old
+  // deadline when its countdown ran out.
+  const extended = Date.now() + 3_599_000 + 600_000
+  m.api.mockImplementationOnce(async () => {
+    serveDeadline(extended)
+    return refusal(extended, Date.now())
+  })
+  await advance(3_600_000)
+  expect(submitCalls()).toHaveLength(1)
+  expect(screen.getByLabelText("answer")).toHaveValue("essay")
+  expect(
+    screen.getAllByRole("button", { name: "Abgeben" })[0]
+  ).not.toBeDisabled()
+  await advance(60_000)
+  expect(submitCalls()).toHaveLength(1)
+  expect(m.push).not.toHaveBeenCalled()
+  await advance(600_000)
+  expect(submitCalls()).toHaveLength(2)
+  expect(m.push).toHaveBeenCalledWith("/exam/e/complete")
+})
+
+it("corrects its server clock from a refused timeout submit instead of looping", async () => {
+  await setup()
+  const start = Date.now()
+  const end = start + 3_600_000
+  m.api.mockImplementationOnce(async () => refusal(end, start + 1_000))
+  vi.setSystemTime(start + 2 * 3_600_000) // the device clock jumps forward
+  await advance(60_000)
+  expect(submitCalls()).toHaveLength(1)
+  expect(m.push).not.toHaveBeenCalled()
+})
+
+it("warns again before a deadline that was extended", async () => {
+  const warning = vi.spyOn(toast, "warning")
+  await setup()
+  await advance(3_550_000)
+  expect(warning.mock.calls.flat()).toEqual([
+    "Noch 5 Minuten verbleibend",
+    "Nur noch 1 Minute verbleibend!",
+  ])
+  warning.mockClear()
+  pushDeadline(Date.now() + 600_000)
+  await advance(550_000)
+  expect(warning.mock.calls.flat()).toEqual([
+    "Noch 5 Minuten verbleibend",
+    "Nur noch 1 Minute verbleibend!",
+  ])
+  warning.mockRestore()
+})
+
+// Storage holding what a replaced tab of this session left behind.
+function leftovers() {
+  const prefix = "openexam:pending:s:old-tab"
+  const store = new Map([
+    [prefix, '{"q":{"type":"FREE_TEXT","text":"failed save"}}'],
+    [`${prefix}:detached`, '{"q":{"type":"FREE_TEXT","text":"detached"}}'],
+    [`${prefix}:replaced`, "1"],
+  ])
+  const storage = {
+    getItem: (k: string) => store.get(k) ?? null,
+    setItem: (k: string, v: string) => void store.set(k, v),
+    removeItem: (k: string) => void store.delete(k),
+    key: (i: number) => [...store.keys()][i] ?? null,
+    get length() {
+      return store.size
+    },
+  }
+  const oldTabKeys = () =>
+    [...store.keys()].filter((k) => k.startsWith(prefix)).sort()
+  return { storage, prefix, oldTabKeys }
+}
+
+it.each([
+  ["submitted", { ok: true, data: {} }, true],
+  ["already submitted", { ok: false, status: 409, code: "CONFLICT" }, true],
+  ["refused", { ok: false, status: 503, message: "Unavailable" }, false],
+])(
+  "cleans up a replaced tab's detached record only once the submit is confirmed (%s)",
+  async (_name, reply, confirmed) => {
+    const { storage, prefix, oldTabKeys } = leftovers()
+    await setup(false, storage)
+    m.api.mockImplementation(async (url: string) =>
+      url.endsWith("/submit") ? reply : { ok: true, data: {} }
+    )
+    expect(oldTabKeys()).toContain(`${prefix}:detached`)
+    openConfirmDialog()
+    await act(async () => {
+      confirmSubmit()
+    })
+    expect(submitCalls()).toHaveLength(1)
+    expect(oldTabKeys()).toEqual(
+      confirmed ? [] : [`${prefix}:detached`, `${prefix}:replaced`]
+    )
+  }
+)

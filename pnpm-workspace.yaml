@@ -4,7 +4,8 @@ overrides:
   # 3.x so the direct nanoid@6 dependency is unaffected.
   'nanoid@>=3.0.0 <3.3.17': ^3.3.17
   hono: ^4.12.25
-  dompurify: ^3.5.2
+  # Bundled by monaco-editor, which pins its own copy (GHSA-hrxw-jjj6-2g2j).
+  dompurify: ^3.5.0
   # Floors track the patched version of whatever advisory forced the pin —
   # bump the floor, don't just widen the range, or the lockfile keeps
   # resolving vulnerable releases (GHSA-7p8r-x3mc-p8w7, -mwp4-54f8-5fhr,
@@ -22,20 +23,14 @@ overrides:
   # so the audit gate sees it (GHSA-3f6p-5ww8-9rcr, -f763-mv98-7rv9).
   mysql2: ^3.25.0
   qs: ^6.15.2
-  # Reached only through plist (.seb config generation), whose own ^0.8.8
-  # range still resolves the vulnerable releases. Scoped to the 0.8.x line
-  # so a future 0.9.x consumer resolves normally (GHSA-w2rr-34g9-rvrj,
-  # -4w3w-2rp5-g8jm, -c7q8-3ch8-vqpv, -27p8-2357-5qqv, -8344-3jmq-59r6,
-  # -x4fp-j954-r2f4, -965w-775f-mr7g, -93r5-fhx6-vmg9).
-  '@xmldom/xmldom@<0.8.15': ^0.8.15
   # next pulls sharp in for image optimization; the floor tracks the
   # release that vendors the fixed libheif (GHSA-rgj7-g3m4-5g8c) and
   # librsvg (GHSA-wq5f-xc86-pv6w).
-  sharp: ^0.35.5
+  sharp: ^0.35.6
   undici: ^7.29.0
   'brace-expansion@>=4.0.0 <5.0.11': ^5.0.11
   '@babel/core': ^7.29.6
-  postcss: ^8.5.10
+  postcss: ^8.5.35
   # Pulled in by postcss, vite and prisma's config loader (magicast); all
   # still allow 1.2.1, which hangs on crafted section offsets (GHSA-68fv-2mgg-jv7q).
   source-map-js: ^1.2.2
@@ -55,6 +50,8 @@ overrides:
   # unbounded pattern cache (GHSA-cf2h-pxjq-68xw, -c859-jr93-m5j4,
   # -hqmv-qgp3-jx75). Scoped to the 11.x line.
   'minimatch@>=11.0.0 <11.0.8': ^11.0.10
+  # typescript-eslint (lint only) still asks for ^10 (GHSA for minimatch <11.0.8).
+  '@typescript-eslint/typescript-estree>minimatch': ^11.0.10
   # Reached through prisma's dev tooling (@prisma/dev>foreground-child).
   # The Windows batch-file command injection cannot apply to the Linux
   # images, but it is in the prod tree, so the audit gate sees it
@@ -63,9 +60,8 @@ overrides:
   # Reached through better-auth's vitest peer (happy-dom), which still
   # resolves ws 8.22.x: unbounded automatic pong replies (GHSA-37g9-w4hg-h9qr).
   'ws@>=8.0.0 <8.23.0': ^8.23.1
-  # Reached through @sentry/nextjs>@sentry/cloudflare, which this deployment
-  # never runs, but it is in the prod tree, so the audit gate sees it
-  # (GHSA-p4f5-76q4-ffq7, critical: dev-server RCE). Same major.
+  # Reached through vitest, an optional peer of better-auth, so the prod audit
+  # sees it. The dev server is never exposed here (GHSA-p4f5-76q4-ffq7, critical).
   'vite@>=8.3.0 <8.3.7': ^8.3.7
 allowBuilds:
   '@prisma/engines': true

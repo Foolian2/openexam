@@ -19,6 +19,7 @@ import {
   EDITABLE_EXAM_STATUSES,
   lockEditableExamForQuestionMutation,
 } from "@/lib/exam-question-mutation"
+import { toExamResponse } from "@/lib/exam-response"
 
 type Params = { params: Promise<{ id: string }> }
 type ExamPatchGuardState = {
@@ -90,18 +91,7 @@ export async function GET(request: NextRequest, { params }: Params) {
     orderBy: { order: "asc" },
   })
 
-  // The editor never needs the SEB secrets; keep them out of API responses
-  // entirely (the quit password is also encrypted at rest now). Setting them
-  // to undefined makes JSON.stringify drop the keys from the payload.
-  return NextResponse.json({
-    exam: {
-      ...exam,
-      sebQuitPassword: undefined,
-      sebConfigKey: undefined,
-      sebExamKeySalt: undefined,
-    },
-    questions,
-  })
+  return NextResponse.json({ exam: toExamResponse(exam), questions })
 }
 
 export async function PATCH(request: NextRequest, { params }: Params) {
@@ -324,7 +314,7 @@ export async function PATCH(request: NextRequest, { params }: Params) {
     ipAddress: getClientIp(request) ?? undefined,
   })
 
-  return NextResponse.json({ exam: updated })
+  return NextResponse.json({ exam: toExamResponse(updated) })
 }
 
 export async function DELETE(request: NextRequest, { params }: Params) {

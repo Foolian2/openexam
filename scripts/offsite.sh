@@ -16,7 +16,9 @@
 # section uses; --fresh drops that guard for an on-demand push right after
 # scripts/backup.sh has finished. Remote dumps older than
 # OFFSITE_RETENTION_DAYS (default 30) are deleted, so the offsite copy keeps
-# a longer history than the 14 days kept locally.
+# a longer history than the 14 days kept locally — but only while a younger
+# dump is offsite. Without one (backups failing for that long, or nothing
+# pushed yet) nothing is deleted and push exits non-zero.
 #
 # The remote is always called "offsite" in .rclone.conf: an rclone `crypt`
 # remote (client-side encryption — the dumps are student PII and .env.prod
@@ -71,7 +73,25 @@ case "$cmd" in
       rclone_run -v "$PWD/.env.prod:/data/env/.env.prod:ro" -- \
         copyto /data/env/.env.prod offsite:env/.env.prod -v
     fi
-    rclone_run -- delete offsite:dumps --min-age "${RETENTION_DAYS}d" --include 'openexam-*.dump' -v
+    # Never prune by age alone: if no newer dump has arrived, the "expired"
+    # ones are the last backups there are. Ask the remote, not the local disk.
+    # One fixed cutoff for both steps: with a relative age, the only recent dump
+    # could cross the line between the check and the delete.
+    cutoff=$(date -u -d "@$(($(date +%s) - RETENTION_DAYS * 86400))" +%Y-%m-%dT%H:%M:%SZ)
+    status=0
+    recent=$(rclone_run -- lsf offsite:dumps --include 'openexam-*.dump' --max-age "$cutoff") || status=$?
+    # 3 is rclone's "directory not found": nothing has ever been pushed.
+    if [ "$status" -ne 0 ] && [ "$status" -ne 3 ]; then
+      echo "ERROR: cannot list offsite:dumps — nothing pruned." >&2
+      exit 1
+    fi
+    if [ -z "$recent" ]; then
+      echo "ERROR: no dump younger than ${RETENTION_DAYS} days is offsite — nothing pruned." >&2
+      echo "       Check the backup log (scripts/backup.sh). A dump under 1 h old is not copied yet;" >&2
+      echo "       after a first backup, push it now with: ./scripts/offsite.sh push --fresh" >&2
+      exit 1
+    fi
+    rclone_run -- delete offsite:dumps --min-age "$cutoff" --include 'openexam-*.dump' -v
     count=$(rclone_run -- lsf offsite:dumps --include 'openexam-*.dump' | wc -l | tr -d ' ')
     echo "OK: offsite holds $count dump(s) + .env.prod ($(date '+%F %T'))"
     ;;

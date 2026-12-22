@@ -96,7 +96,7 @@ jobs:
         # action-setup hard-fails on a mismatch with "Multiple versions of pnpm
         # specified" before a single step runs.
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 26
           cache: pnpm
@@ -108,9 +108,9 @@ jobs:
         run: pnpm audit --prod --audit-level=high
 
   # --- S1: Go vulnerability scan (also first CI coverage for ws-backend) --
-  # Fail-closed: baseline verified clean on Go 1.27.3, the version the
+  # Fail-closed: baseline verified clean on Go 1.27.5, the version the
   # ws-backend image builds with (govulncheck: no vulnerabilities found,
-  # 2026-11-06; previously 1.27.2 on 2026-10-16). Before that it was the 1.26.9 toolchain, which carries the
+  # 2026-12-22; previously 1.27.3 on 2026-11-06). Before that it was the 1.26.9 toolchain, which carries the
   # go1.26.9 stdlib fixes (crypto/tls, net/http and net/textproto:
   # GO-2026-6603 to GO-2026-6617) on top of the go1.26.6 ones
   # (GO-2026-6218, GO-2026-6090, GO-2026-6089, GO-2026-6088, GO-2026-5972,

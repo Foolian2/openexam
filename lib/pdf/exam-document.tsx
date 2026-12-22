@@ -10,6 +10,7 @@ import { pdfStyles } from "./styles"
 import { PdfQuestion } from "./question"
 import { PdfSolution } from "./solution"
 import { PdfAnswer } from "./answer"
+import { keepTogether } from "./layout"
 import { formatDateTime } from "@/lib/format-date"
 
 function ExamHeader({ exam }: { exam: PdfExamMeta }) {
@@ -54,11 +55,20 @@ function QuestionsSection({
     <View>
       <Text style={pdfStyles.sectionTitle}>Prüfungsfragen</Text>
       {questions.map((q) => (
-        <View key={q.index} wrap={false}>
+        <View key={q.index} wrap={!keepTogether(q)}>
           <PdfQuestion q={q} />
           {withSolutions && <PdfSolution q={q} />}
         </View>
       ))}
+    </View>
+  )
+}
+
+function AnsweredQuestion({ a }: { a: PdfAnswerData }) {
+  return (
+    <View wrap={!keepTogether(a)}>
+      <PdfQuestion q={a} />
+      <PdfAnswer a={a} />
     </View>
   )
 }
@@ -88,10 +98,7 @@ function AnswerSheetPage({
       </Text>
       <View style={pdfStyles.rule} />
       {sheet.answers.map((a) => (
-        <View key={a.index} wrap={false}>
-          <PdfQuestion q={a} />
-          <PdfAnswer a={a} />
-        </View>
+        <AnsweredQuestion key={a.index} a={a} />
       ))}
     </Page>
   )
@@ -185,10 +192,7 @@ export function StudentResultDocument({
         </Text>
         <View style={pdfStyles.rule} />
         {questions.map((a) => (
-          <View key={a.index} wrap={false}>
-            <PdfQuestion q={a} />
-            <PdfAnswer a={a} />
-          </View>
+          <AnsweredQuestion key={a.index} a={a} />
         ))}
       </Page>
     </Document>

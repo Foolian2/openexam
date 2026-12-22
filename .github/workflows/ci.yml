@@ -80,7 +80,7 @@ jobs:
         # action-setup hard-fails on a mismatch with "Multiple versions of pnpm
         # specified" before a single step runs.
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 26
           cache: pnpm
@@ -129,7 +129,7 @@ jobs:
         # action-setup hard-fails on a mismatch with "Multiple versions of pnpm
         # specified" before a single step runs.
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 26
           cache: pnpm
@@ -220,7 +220,7 @@ jobs:
         # action-setup hard-fails on a mismatch with "Multiple versions of pnpm
         # specified" before a single step runs.
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 26
           cache: pnpm
@@ -342,7 +342,7 @@ jobs:
         # action-setup hard-fails on a mismatch with "Multiple versions of pnpm
         # specified" before a single step runs.
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 26
           cache: pnpm
@@ -372,6 +372,14 @@ jobs:
           # failing the job.
           test -n "$TEST_DATABASE_URL"
           pnpm exec vitest run __tests__/session-answers-sql.test.ts
+        env:
+          TEST_DATABASE_URL: ${{ env.DATABASE_URL }}
+
+      - name: Session submit against Postgres
+        run: |
+          # Same silent-skip hazard as the two suites above.
+          test -n "$TEST_DATABASE_URL"
+          pnpm exec vitest run __tests__/session-submit-sql.test.ts
         env:
           TEST_DATABASE_URL: ${{ env.DATABASE_URL }}
 
@@ -426,7 +434,7 @@ jobs:
           go-version: "1.27.5"
           cache-dependency-path: ws-backend/go.sum
 
-      - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9
+      - uses: golangci/golangci-lint-action@7ea8a6a1a5d2fe712d3dd4b2c555144a110eb5b6 # v10.0.0
         with:
           working-directory: ws-backend
           version: v2.14.0
@@ -466,6 +474,7 @@ jobs:
           scripts/pitr-restore.sh scripts/test-restore.sh scripts/test-pitr-restore.sh
           scripts/test-restore-postgres.sh
           scripts/lib/prometheus-config.sh scripts/test-prometheus-config.sh
+          scripts/lib/failed-migrations.sh scripts/test-deploy.sh scripts/test-offsite.sh
 
       # ./openexam install local must run on macOS, whose /bin/bash is still
       # 3.2 — bash-4-only syntax (associative arrays, mapfile, ${v,,}) would
@@ -485,6 +494,19 @@ jobs:
 
       - name: deploy.sh recreates Prometheus only on config change
         run: bash scripts/test-prometheus-config.sh
+
+      # Same image as the prometheus service in docker-compose.prod.yml.
+      - name: Alert rule tests
+        run: >-
+          docker run --rm -v "$PWD/monitoring/prometheus:/p:ro" --entrypoint promtool
+          prom/prometheus:v3.15.0@sha256:efd719c99d83b060d9daefdcf00360461adf279f45ef5391f8d111892118753e
+          test rules /p/tests/alerts.test.yml
+
+      - name: A failed migration leaves the running release in place
+        run: bash scripts/test-deploy.sh
+
+      - name: Offsite pruning keeps the last good dump; failed dumps leave none
+        run: bash scripts/test-offsite.sh
 
   build:
     name: Build
@@ -512,7 +534,7 @@ jobs:
         # action-setup hard-fails on a mismatch with "Multiple versions of pnpm
         # specified" before a single step runs.
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 26
           cache: pnpm

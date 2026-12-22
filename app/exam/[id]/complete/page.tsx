@@ -6,6 +6,8 @@ import { CheckCircle2 } from "lucide-react"
 import { auth } from "@/lib/auth"
 import { loginRedirectUrl } from "@/lib/login-redirect"
 import { prisma } from "@/lib/prisma"
+import { isSubmitted } from "@/lib/session-state"
+import { ClearSubmittedAnswers } from "@/components/exam-taking/clear-submitted-answers"
 import { Button } from "@/components/ui/button"
 import {
   Card,
@@ -35,6 +37,9 @@ export default async function ExamCompletePage({ params }: Params) {
 
   return (
     <div className="flex min-h-svh items-center justify-center p-6">
+      {examSession && isSubmitted(examSession.status) && (
+        <ClearSubmittedAnswers sessionIds={[examSession.id]} />
+      )}
       <Card className="w-full max-w-md text-center">
         <CardHeader>
           <CheckCircle2 className="mx-auto mb-2 h-12 w-12 text-success" />
