@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useRef, useSyncExternalStore } from "react"
+import { useEffect, useId, useRef, useState, useSyncExternalStore } from "react"
 
 // Same SSR-safe "is this client-rendered yet" pattern as
 // components/theme-toggle.tsx's useMounted.
@@ -31,42 +31,109 @@ declare module "react" {
 }
 
 /**
- * Whether the auth forms must hold their submit button until the widget has
+ * Whether the auth forms hold their submit button until the widget has
  * produced a token. Without a token the request carries an empty
  * `x-captcha-response` and the server rejects it with a 400, which users saw
- * as a failed login when they clicked before solving the widget. Off when the
- * widget is disabled or has no endpoint to solve against (the CI e2e build
- * sets neither and turns the server check off with DISABLE_CAPTCHA), so a
- * form there never waits for a token that cannot arrive.
+ * as a failed login when they clicked before solving the widget.
+ *
+ * This is about the browser only: the server decides for itself whether it
+ * demands a captcha (DISABLE_CAPTCHA). Off when there is no endpoint to solve
+ * against (the CI e2e build) or when next.config.mjs disables the widget
+ * (`next dev` with DISABLE_CAPTCHA=true), so a form there never waits for a
+ * token that cannot arrive. Both values are inlined at build time.
  */
-export const CAPTCHA_REQUIRED =
+export const CAPTCHA_GATE_ENABLED =
   process.env.NEXT_PUBLIC_CAPTCHA_DISABLED !== "true" &&
   Boolean(process.env.NEXT_PUBLIC_CAP_WIDGET_ENDPOINT)
 
+/** How long the widget script may take before the form reports it missing. */
+export const CAPTCHA_LOAD_TIMEOUT_MS = 10_000
+
 /**
- * Shown under a submit button that CAPTCHA_REQUIRED is holding. A disabled
- * button alone gives no reason why it does nothing; this says what to do.
+ * The captcha state of one auth form. Render `<CapWidget>` and
+ * `<CaptchaPendingHint>` with the returned gate and spread `submitProps` onto
+ * the submit button.
+ *
+ * Cap tokens are single-use, and the server spends one on every attempt, even
+ * a failed one (wrong password, duplicate email). Call `reset` after each
+ * failure: it drops the token and remounts the widget for a fresh one.
  */
-export function CaptchaPendingHint({ id }: { id: string }) {
+export function useCaptchaGate(isSubmitting: boolean) {
+  const [token, setToken] = useState<string | null>(null)
+  const [attempt, setAttempt] = useState(0)
+  const [unavailable, setUnavailable] = useState(false)
+  const hintId = useId()
+  const pending = CAPTCHA_GATE_ENABLED && !token
+
+  // A blocked or unreachable CDN leaves no widget to confirm. The element is
+  // registered by the script, so its definition is the signal that it loaded.
+  useEffect(() => {
+    if (!CAPTCHA_GATE_ENABLED) return
+    const timer = setTimeout(
+      () => setUnavailable(true),
+      CAPTCHA_LOAD_TIMEOUT_MS
+    )
+    void customElements.whenDefined("cap-widget").then(() => {
+      clearTimeout(timer)
+      setUnavailable(false)
+    })
+    return () => clearTimeout(timer)
+  }, [])
+
+  return {
+    token: token ?? "",
+    attempt,
+    setToken,
+    hintId,
+    pending,
+    unavailable,
+    reset() {
+      setToken(null)
+      setAttempt((n) => n + 1)
+    },
+    submitProps: {
+      disabled: isSubmitting || pending,
+      "aria-describedby": pending ? hintId : undefined,
+    },
+  }
+}
+
+type CaptchaGate = ReturnType<typeof useCaptchaGate>
+
+/**
+ * Says why the gate holds the submit button; a disabled button alone gives no
+ * reason. The live region stays mounted, because screen readers only announce
+ * changes inside one that already exists.
+ */
+export function CaptchaPendingHint({ gate }: { gate: CaptchaGate }) {
+  if (!CAPTCHA_GATE_ENABLED) return null
   return (
     <p
-      id={id}
+      id={gate.hintId}
       role="status"
       className="text-center text-sm text-muted-foreground"
     >
-      Bitte bestätigen Sie zuerst «Ich bin ein Mensch».
+      {gate.pending &&
+        (gate.unavailable
+          ? "Die Sicherheitsprüfung konnte nicht geladen werden. Bitte laden Sie die Seite neu oder prüfen Sie, ob Ihr Netzwerk oder ein Werbeblocker sie blockiert."
+          : "Bitte bestätigen Sie zuerst «Ich bin ein Mensch».")}
     </p>
   )
 }
 
 /**
  * Cap (trycap.dev) invisible proof-of-work widget. Renders nothing visible
- * on success — `onSolve` fires with the token to attach as the
+ * on success — the gate receives the token to attach as the
  * `x-captcha-response` header on the next request. NEXT_PUBLIC_CAP_WIDGET_ENDPOINT
  * already has the site key baked in (see .env.example) — it's public, unlike
  * the server-side secret key.
  */
-export function CapWidget({ onSolve }: { onSolve: (token: string) => void }) {
+export function CapWidget({ gate }: { gate: CaptchaGate }) {
+  // Keyed here, not in each form, so that a reset always remounts the widget.
+  return <CapWidgetElement key={gate.attempt} onSolve={gate.setToken} />
+}
+
+function CapWidgetElement({ onSolve }: { onSolve: (token: string) => void }) {
   const ref = useRef<HTMLElement>(null)
   // The custom element upgrades itself post-mount and injects a hidden
   // <input name="cap-token">, which the server never rendered — mounting it
@@ -85,8 +152,7 @@ export function CapWidget({ onSolve }: { onSolve: (token: string) => void }) {
     return () => el.removeEventListener("solve", handleSolve)
   }, [onSolve, mounted])
 
-  if (!mounted || process.env.NEXT_PUBLIC_CAPTCHA_DISABLED === "true")
-    return null
+  if (!mounted || !CAPTCHA_GATE_ENABLED) return null
 
   return (
     <>

@@ -13,9 +13,9 @@ import {
   SsoPrivacyNotice,
 } from "@/components/legal/privacy-acknowledgement"
 import {
-  CAPTCHA_REQUIRED,
   CaptchaPendingHint,
   CapWidget,
+  useCaptchaGate,
 } from "@/components/auth/cap-widget"
 import { OrDivider } from "@/components/auth/or-divider"
 import { Input } from "@/components/ui/input"
@@ -45,15 +45,6 @@ export function RegisterForm({
 }) {
   const [success, setSuccess] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [capToken, setCapToken] = useState<string | null>(null)
-  // Cap tokens are single-use — better-auth's captcha plugin consumes it on
-  // verify regardless of whether sign-up itself succeeds (e.g. duplicate
-  // email). Bumping this remounts <CapWidget> after any failed attempt so
-  // it re-solves for a fresh token, instead of silently reusing a dead one
-  // on retry (which otherwise surfaces as a confusing captcha error).
-  const [capKey, setCapKey] = useState(0)
-  // Hold submit until the widget has a token (see CAPTCHA_REQUIRED).
-  const captchaPending = CAPTCHA_REQUIRED && !capToken
 
   const {
     control,
@@ -69,24 +60,36 @@ export function RegisterForm({
       acceptPrivacy: false,
     },
   })
+  const captcha = useCaptchaGate(isSubmitting)
 
   async function onSubmit(data: RegisterInput) {
     setError(null)
-    const result = await signUp.email({
-      name: data.name,
-      email: data.email,
-      password: data.password,
-      // Not a user column, so the inferred body type doesn't list it; the
-      // server hook (lib/auth.ts) requires it. Spread to pass it through.
-      ...{ acceptPrivacy: data.acceptPrivacy },
-      fetchOptions: { headers: { "x-captcha-response": capToken ?? "" } },
-    })
-    if (result.error) {
-      setError(authErrorMessage(result.error, "Registrierung fehlgeschlagen."))
-      setCapToken(null)
-      setCapKey((k) => k + 1)
-    } else {
-      setSuccess(true)
+    try {
+      const result = await signUp.email({
+        name: data.name,
+        email: data.email,
+        password: data.password,
+        // Not a user column, so the inferred body type doesn't list it; the
+        // server hook (lib/auth.ts) requires it. Spread to pass it through.
+        ...{ acceptPrivacy: data.acceptPrivacy },
+        fetchOptions: { headers: { "x-captcha-response": captcha.token } },
+      })
+      if (result.error) {
+        setError(
+          authErrorMessage(result.error, "Registrierung fehlgeschlagen.")
+        )
+        captcha.reset()
+      } else {
+        setSuccess(true)
+      }
+    } catch (e) {
+      // The request may have reached the server and spent the token.
+      setError(
+        e instanceof Error
+          ? e.message
+          : "Verbindungsfehler. Bitte versuchen Sie es erneut."
+      )
+      captcha.reset()
     }
   }
 
@@ -229,15 +232,8 @@ export function RegisterForm({
               error={errors.acceptPrivacy}
             />
           </FieldGroup>
-          <CapWidget key={capKey} onSolve={setCapToken} />
-          <Button
-            type="submit"
-            className="w-full"
-            disabled={isSubmitting || captchaPending}
-            aria-describedby={
-              captchaPending ? "register-captcha-pending" : undefined
-            }
-          >
+          <CapWidget gate={captcha} />
+          <Button type="submit" className="w-full" {...captcha.submitProps}>
             {isSubmitting ? (
               <>
                 <Spinner data-icon="inline-start" />
@@ -247,9 +243,7 @@ export function RegisterForm({
               "Registrieren"
             )}
           </Button>
-          {captchaPending && (
-            <CaptchaPendingHint id="register-captcha-pending" />
-          )}
+          <CaptchaPendingHint gate={captcha} />
         </form>
       </CardContent>
       <CardFooter className="flex justify-center text-sm text-muted-foreground">

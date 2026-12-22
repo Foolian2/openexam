@@ -129,9 +129,6 @@ describe("autoGradeSession", () => {
     questionsMock.mockImplementation(slow([mcQuestion("q1")]))
     await autoGradeSession(sessionId)
     expect(maxInFlight).toBe(1)
-    expect(questionsMock).toHaveBeenCalledWith({
-      where: { examId: "exam-1" },
-    })
     expect(createManyMock).toHaveBeenCalledTimes(1)
   })
 

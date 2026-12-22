@@ -11,9 +11,9 @@ import {
   type ForgotPasswordInput,
 } from "@/lib/validators/auth"
 import {
-  CAPTCHA_REQUIRED,
   CaptchaPendingHint,
   CapWidget,
+  useCaptchaGate,
 } from "@/components/auth/cap-widget"
 import { Input } from "@/components/ui/input"
 import { Button } from "@/components/ui/button"
@@ -38,12 +38,6 @@ import { authErrorMessage } from "@/lib/auth-error-message"
 export function ForgotPasswordForm() {
   const [error, setError] = useState<string | null>(null)
   const [sent, setSent] = useState(false)
-  const [capToken, setCapToken] = useState<string | null>(null)
-  // Cap tokens are single-use; remount the widget after a failed attempt
-  // (same reasoning as components/auth/login-form.tsx).
-  const [capKey, setCapKey] = useState(0)
-  // Hold submit until the widget has a token (see CAPTCHA_REQUIRED).
-  const captchaPending = CAPTCHA_REQUIRED && !capToken
 
   const {
     control,
@@ -53,6 +47,7 @@ export function ForgotPasswordForm() {
     resolver: zodResolver(forgotPasswordSchema),
     defaultValues: { email: "" },
   })
+  const captcha = useCaptchaGate(isSubmitting)
 
   async function onSubmit(data: ForgotPasswordInput) {
     setError(null)
@@ -60,12 +55,11 @@ export function ForgotPasswordForm() {
       const result = await requestPasswordReset({
         email: data.email,
         redirectTo: "/reset-password",
-        fetchOptions: { headers: { "x-captcha-response": capToken ?? "" } },
+        fetchOptions: { headers: { "x-captcha-response": captcha.token } },
       })
       if (result.error) {
         setError(authErrorMessage(result.error, "Anfrage fehlgeschlagen."))
-        setCapToken(null)
-        setCapKey((k) => k + 1)
+        captcha.reset()
         return
       }
       setSent(true)
@@ -75,8 +69,7 @@ export function ForgotPasswordForm() {
           ? e.message
           : "Verbindungsfehler. Bitte versuchen Sie es erneut."
       )
-      setCapToken(null)
-      setCapKey((k) => k + 1)
+      captcha.reset()
     }
   }
 
@@ -132,15 +125,8 @@ export function ForgotPasswordForm() {
                   <FieldError errors={[errors.email]} />
                 </Field>
               </FieldGroup>
-              <CapWidget key={capKey} onSolve={setCapToken} />
-              <Button
-                type="submit"
-                className="w-full"
-                disabled={isSubmitting || captchaPending}
-                aria-describedby={
-                  captchaPending ? "forgot-password-captcha-pending" : undefined
-                }
-              >
+              <CapWidget gate={captcha} />
+              <Button type="submit" className="w-full" {...captcha.submitProps}>
                 {isSubmitting ? (
                   <>
                     <Spinner data-icon="inline-start" />
@@ -150,9 +136,7 @@ export function ForgotPasswordForm() {
                   "Link senden"
                 )}
               </Button>
-              {captchaPending && (
-                <CaptchaPendingHint id="forgot-password-captcha-pending" />
-              )}
+              <CaptchaPendingHint gate={captcha} />
             </form>
           </>
         )}

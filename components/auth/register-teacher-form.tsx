@@ -15,9 +15,9 @@ import {
   SsoPrivacyNotice,
 } from "@/components/legal/privacy-acknowledgement"
 import {
-  CAPTCHA_REQUIRED,
   CaptchaPendingHint,
   CapWidget,
+  useCaptchaGate,
 } from "@/components/auth/cap-widget"
 import { Input } from "@/components/ui/input"
 import {
@@ -54,14 +54,6 @@ export function RegisterTeacherForm({
   const router = useRouter()
   const [error, setError] = useState<string | null>(null)
   const [success, setSuccess] = useState<{ email: string } | null>(null)
-  // Cap tokens are single-use — consumed on verify regardless of outcome.
-  // Bumping this remounts the <CapWidget> after a failed attempt so it
-  // re-solves for a fresh token, instead of silently reusing a dead one on
-  // retry.
-  const [signUpCapToken, setSignUpCapToken] = useState<string | null>(null)
-  const [signUpCapKey, setSignUpCapKey] = useState(0)
-  // Hold submit until the widget has a token (see CAPTCHA_REQUIRED).
-  const captchaPending = CAPTCHA_REQUIRED && !signUpCapToken
 
   const {
     control,
@@ -78,6 +70,7 @@ export function RegisterTeacherForm({
       acceptPrivacy: false,
     },
   })
+  const captcha = useCaptchaGate(isSubmitting)
 
   async function onSubmit(data: FormInput) {
     setError(null)
@@ -93,15 +86,14 @@ export function RegisterTeacherForm({
         email: data.email,
         password: data.password,
         accessCode: data.accessCode,
-        captchaToken: signUpCapToken ?? "",
+        captchaToken: captcha.token,
         acceptPrivacy: data.acceptPrivacy,
       },
       fallbackError: "Registrierung fehlgeschlagen.",
     })
     if (!result.ok) {
       setError(result.message)
-      setSignUpCapToken(null)
-      setSignUpCapKey((k) => k + 1)
+      captcha.reset()
       return
     }
 
@@ -278,17 +270,8 @@ export function RegisterTeacherForm({
             />
           </FieldGroup>
 
-          <CapWidget key={signUpCapKey} onSolve={setSignUpCapToken} />
-          <Button
-            type="submit"
-            className="w-full"
-
-            disabled={isSubmitting || captchaPending}
-
-            aria-describedby={
-              captchaPending ? "register-teacher-captcha-pending" : undefined
-            }
-          >
+          <CapWidget gate={captcha} />
+          <Button type="submit" className="w-full" {...captcha.submitProps}>
             {isSubmitting ? (
               <>
                 <Spinner data-icon="inline-start" />
@@ -299,9 +282,7 @@ export function RegisterTeacherForm({
             )}
           </Button>
 
-          {captchaPending && (
-            <CaptchaPendingHint id="register-teacher-captcha-pending" />
-          )}
+          <CaptchaPendingHint gate={captcha} />
         </form>
       </CardContent>
       <CardFooter className="flex flex-col gap-2 text-sm text-muted-foreground">
