@@ -79,6 +79,11 @@ const freeTextConfigSchema = z.object({
     .optional(),
 })
 
+// Grading trims both sides, so an answer of only spaces could never match.
+const acceptedAnswerSchema = z
+  .string()
+  .refine((answer) => answer.trim() !== "", "Antwort darf nicht leer sein")
+
 const fillBlankConfigSchema = z
   .object({
     template: z.string().min(1, "Vorlage darf nicht leer sein"),
@@ -87,7 +92,7 @@ const fillBlankConfigSchema = z
         z.object({
           id: z.string(),
           acceptedAnswers: z
-            .array(z.string().min(1, "Antwort darf nicht leer sein"))
+            .array(acceptedAnswerSchema)
             .min(1, "Mindestens eine akzeptierte Antwort erforderlich"),
           caseSensitive: z.boolean(),
         })
@@ -196,7 +201,7 @@ const trueFalseConfigSchema = z.object({
 
 const shortAnswerConfigSchema = z.object({
   acceptedAnswers: z
-    .array(z.string().min(1, "Antwort darf nicht leer sein"))
+    .array(acceptedAnswerSchema)
     .min(1, "Mindestens eine akzeptierte Antwort erforderlich"),
   caseSensitive: z.boolean(),
   maxLength: z.number().int().min(1).max(1000),

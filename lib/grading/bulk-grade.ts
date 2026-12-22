@@ -1,6 +1,15 @@
 import { prisma } from "@/lib/prisma"
 import { createAuditLog } from "@/lib/audit"
 import { SUBMITTED_STATUSES } from "@/lib/session-state"
+import { autoGradeSession } from "@/lib/grading/grade-session"
+import type { QuestionType } from "@/lib/types/questions"
+
+/** Types autoGrade never scores; every other type should have a grade. */
+const MANUAL_TYPES: readonly QuestionType[] = [
+  "FREE_TEXT",
+  "FILE_UPLOAD",
+  "CODE",
+]
 
 export type BulkGradeAction =
   | { action: "ZERO_UNGRADED" }
@@ -44,7 +53,7 @@ export async function applyBulkGrade(params: {
 }): Promise<BulkGradeResult> {
   const exam = await prisma.exam.findUnique({
     where: { id: params.examId },
-    include: { questions: { select: { id: true, points: true } } },
+    include: { questions: { select: { id: true, points: true, type: true } } },
   })
   if (!exam || exam.creatorId !== params.teacherId)
     return { ok: false, reason: "not_found" }
@@ -65,10 +74,12 @@ export async function applyBulkGrade(params: {
       questionId: string
       maxPoints: number
     }[] = []
+    const missedAutoGrade = new Set<string>()
     for (const s of sessions) {
       const gradedQuestionIds = new Set(s.grades.map((g) => g.questionId))
       for (const q of exam.questions) {
         if (!gradedQuestionIds.has(q.id)) {
+          if (!MANUAL_TYPES.includes(q.type)) missedAutoGrade.add(s.id)
           missing.push({
             sessionId: s.id,
             questionId: q.id,
@@ -77,6 +88,12 @@ export async function applyBulkGrade(params: {
         }
       }
     }
+
+    // A crash between submit and grading leaves auto-gradable questions
+    // without a grade. Grade those first: a manual 0 written here would never
+    // be replaced by a later auto-grade. The rows this creates drop out below
+    // through skipDuplicates. A failure throws before any zero is written.
+    for (const sessionId of missedAutoGrade) await autoGradeSession(sessionId)
 
     let gradesCreated = 0
     if (missing.length > 0) {

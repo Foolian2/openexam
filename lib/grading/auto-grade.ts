@@ -59,6 +59,9 @@ export function autoGrade(
         // umlaut, which macOS/iOS keyboards emit) must match a composed
         // accepted answer, otherwise correct answers silently score 0.
         const value = (given.get(blank.id) ?? "").normalize("NFC").trim()
+        // An empty blank is never correct, even if an accepted answer that
+        // trims to "" was saved before the validator refused those.
+        if (!value) continue
         const accepted = blank.acceptedAnswers.map((a) =>
           a.normalize("NFC").trim()
         )
