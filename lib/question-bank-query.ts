@@ -73,25 +73,27 @@ export function buildQuestionBankWhere({
 /**
  * Maps validated sort params to a Prisma orderBy. Sort keys come from the
  * whitelist above (never raw query params), so arbitrary field sorting or
- * direction injection is impossible.
+ * direction injection is impossible. The id is a unique tiebreaker: imported
+ * rows share timestamps, and ties would make pages overlap.
  */
 export function buildQuestionBankOrderBy(
   sortBy?: QuestionBankSortField,
   sortDir?: QuestionBankSortDir
-): Prisma.QuestionBankItemOrderByWithRelationInput {
+): Prisma.QuestionBankItemOrderByWithRelationInput[] {
   const field =
     sortBy && QUESTION_BANK_SORT_FIELDS.includes(sortBy) ? sortBy : "updatedAt"
   const dir = sortDir === "asc" ? "asc" : "desc"
-  return { [field]: dir } as Prisma.QuestionBankItemOrderByWithRelationInput
+  return [
+    { [field]: dir } as Prisma.QuestionBankItemOrderByWithRelationInput,
+    { id: dir },
+  ]
 }
 
 export async function fetchQuestionBankPage(
   where: Prisma.QuestionBankItemWhereInput,
   page: number,
   limit: number,
-  orderBy: Prisma.QuestionBankItemOrderByWithRelationInput = {
-    updatedAt: "desc",
-  }
+  orderBy: Prisma.QuestionBankItemOrderByWithRelationInput[] = buildQuestionBankOrderBy()
 ): Promise<{ items: QuestionBankListItem[]; total: number }> {
   const [items, total] = await Promise.all([
     prisma.questionBankItem.findMany({

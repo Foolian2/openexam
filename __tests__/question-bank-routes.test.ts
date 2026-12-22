@@ -707,3 +707,22 @@ describe("POST /api/question-bank/import", () => {
     expect(res.status).toBe(422)
   })
 })
+
+describe("GET /api/question-bank/export", () => {
+  it("orders pages by a unique last key so none overlap", async () => {
+    prismaMock.questionBankItem.findMany.mockResolvedValue([])
+    prismaMock.questionBankItem.count.mockResolvedValue(0)
+    const { GET } = await import("@/app/api/question-bank/export/route")
+    const res = await GET(
+      new NextRequest("http://localhost/api/question-bank/export?page=2")
+    )
+
+    expect(res.status).toBe(200)
+    expect(prismaMock.questionBankItem.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        orderBy: [{ updatedAt: "desc" }, { id: "desc" }],
+        skip: 100,
+      })
+    )
+  })
+})

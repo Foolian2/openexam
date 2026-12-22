@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server"
 import { requireStaff } from "@/lib/api-auth"
 import { prisma } from "@/lib/prisma"
 import {
+  buildQuestionBankOrderBy,
   buildQuestionBankWhere,
   isQuestionType,
   QuestionBankFilters,
@@ -45,7 +46,7 @@ export async function GET(request: NextRequest) {
         required: true,
         config: true,
       },
-      orderBy: { updatedAt: "desc" },
+      orderBy: buildQuestionBankOrderBy(),
       skip: (page - 1) * limit,
       take: limit,
     }),
