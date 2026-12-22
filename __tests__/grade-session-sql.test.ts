@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 import { randomUUID } from "node:crypto"
 import { PrismaClient } from "@/generated/prisma/client"
 import { PrismaPg } from "@prisma/adapter-pg"
+import pg from "pg"
 const m = vi.hoisted(() => ({ client: undefined as unknown }))
 vi.mock("@/lib/prisma", () => ({
   get prisma() {
@@ -9,6 +10,31 @@ vi.mock("@/lib/prisma", () => ({
   },
 }))
 const url = process.env.TEST_DATABASE_URL
+
+/**
+ * Counts queries sent on a pg client that is still busy. Every query of an
+ * interactive transaction runs on one client; pg 8 queues such a query and pg 9
+ * will refuse it. pg 8's own DeprecationWarning is no substitute: it fires once
+ * per process, and only from the third overlapping query on, because the first
+ * is active rather than queued.
+ */
+function watchOverlaps() {
+  const original = pg.Client.prototype.query
+  let overlaps = 0
+  pg.Client.prototype.query = function (
+    this: pg.Client & { _activeQuery?: unknown; _queryQueue?: unknown[] },
+    ...args: unknown[]
+  ) {
+    if (this._activeQuery || this._queryQueue?.length) overlaps++
+    return (original as (...a: unknown[]) => unknown).apply(this, args)
+  } as typeof original
+  return {
+    overlaps: () => overlaps,
+    stop: () => {
+      pg.Client.prototype.query = original
+    },
+  }
+}
 
 describe.skipIf(!url)("grading serialization against Postgres", () => {
   let base: PrismaClient
@@ -260,5 +286,44 @@ describe.skipIf(!url)("grading serialization against Postgres", () => {
       (await base.examSession.findUniqueOrThrow({ where: { id: sessionId } }))
         .needsRegrade
     ).toBe(true)
+  })
+
+  it("never overlaps queries on the grading transaction's pg connection", async () => {
+    m.client = base
+    const watch = watchOverlaps()
+    try {
+      await base.examSession.update({
+        where: { id: sessionId },
+        data: { needsRegrade: true },
+      })
+      // A value no grading yields, so that a skipped run can't pass as clean.
+      await base.grade.updateMany({
+        where: { sessionId },
+        data: { points: 3, autoGraded: true },
+      })
+      const { autoGradeSession } = await import("@/lib/grading/grade-session")
+      await autoGradeSession(sessionId)
+    } finally {
+      watch.stop()
+    }
+    expect(watch.overlaps()).toBe(0)
+    const grade = await base.grade.findFirstOrThrow({ where: { sessionId } })
+    expect(grade.points).not.toBe(3)
+  })
+
+  it("the overlap watch notices even two overlapping queries", async () => {
+    const client = new pg.Client({ connectionString: url! })
+    await client.connect()
+    const watch = watchOverlaps()
+    try {
+      await client.query("SELECT 1")
+      await client.query("SELECT 1")
+      expect(watch.overlaps()).toBe(0)
+      await Promise.all([client.query("SELECT 1"), client.query("SELECT 1")])
+      expect(watch.overlaps()).toBe(1)
+    } finally {
+      watch.stop()
+      await client.end()
+    }
   })
 })
