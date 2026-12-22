@@ -156,6 +156,7 @@ export default async function ExamGradesPage({
             examId={examId}
             initialShowResults={exam.showResults}
             examStatus={exam.status}
+            statusBeforeArchive={exam.statusBeforeArchive}
           />
         </div>
       )}

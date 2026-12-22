@@ -13,7 +13,9 @@
  *
  * Idempotent: an existing email is reported and left alone. --reset-password
  * replaces that account's password (and creates its credential row when it
- * only had Microsoft login) without touching its role.
+ * only had Microsoft login) without touching its role. It also signs the
+ * account out everywhere, which needs Redis: if that part fails, the password
+ * is changed all the same and the script exits 1 (run it again).
  *
  * The password comes from the TEACHER_PASSWORD environment variable, never
  * argv, so it doesn't show up in `ps` or shell history. Runs inside the
@@ -29,6 +31,7 @@
  */
 import { pathToFileURL } from "node:url"
 import { z } from "zod"
+import { SESSION_MAX_AGE_SECONDS } from "@/lib/storage-keys"
 
 export const MIN_PASSWORD_LENGTH = 12
 // better-auth's default maxPasswordLength; a longer one could never sign in.
@@ -130,7 +133,57 @@ export function parseCreateTeacherArgs(
   return { ok: true, options: parsed.data }
 }
 
-export type CreateTeacherResult = "created" | "exists" | "password-reset"
+export type CreateTeacherResult =
+  | "created"
+  | "exists"
+  | "password-reset"
+  // Password changed, but old sessions may survive in Redis.
+  | "password-reset-sessions-kept"
+
+/**
+ * Ends every session opened before now. The transaction deleted the rows it
+ * saw, but better-auth reads a session from Redis before Postgres, and a
+ * sign-in with the old password may have finished while it ran. better-auth's
+ * own "revoked before" mark makes it refuse all of those, listed or not; the
+ * second delete does the same for ws-backend, which reads only Postgres.
+ *
+ * Call after the commit. Returns false if a session may have survived.
+ */
+async function endOlderSessions(
+  userId: string,
+  deletedTokens: string[]
+): Promise<boolean> {
+  const { prisma } = await import("@/lib/prisma")
+  const { redis } = await import("@/lib/redis")
+  const { purgeSessionRedisKeys } = await import("@/lib/session-revocation")
+  // main() reports the failure; without a listener ioredis prints every retry.
+  redis.on("error", () => {})
+  try {
+    const now = new Date()
+    await prisma.session.deleteMany({
+      where: { userId, createdAt: { lt: now } },
+    })
+    let marked = true
+    try {
+      // Key names as in better-auth's internal adapter; checked against the
+      // real one in __tests__/create-teacher.test.ts.
+      await redis.set(
+        `revoked-sessions-before-${userId}`,
+        String(now.getTime()),
+        "EX",
+        SESSION_MAX_AGE_SECONDS
+      )
+      await redis.del(`active-sessions-${userId}`)
+    } catch {
+      marked = false
+    }
+    // The mark already ends these; without them no session data stays behind.
+    return (await purgeSessionRedisKeys(deletedTokens)) === 0 && marked
+  } finally {
+    // An open connection would keep the script running.
+    redis.disconnect()
+  }
+}
 
 export async function createTeacher(
   options: CreateTeacherOptions
@@ -150,34 +203,47 @@ export async function createTeacher(
   const password = await hashPassword(options.password)
 
   if (existing) {
+    const { revokeUserSessionsInTx } = await import("@/lib/session-revocation")
     const credential = await prisma.account.findFirst({
       where: { userId: existing.id, providerId: "credential" },
       select: { id: true },
     })
-    await prisma.$transaction([
-      credential
-        ? prisma.account.update({
-            where: { id: credential.id },
-            data: { password },
-          })
-        : prisma.account.create({
-            data: {
-              userId: existing.id,
-              accountId: existing.id,
-              providerId: "credential",
-              password,
-            },
-          }),
+    const tokens = await prisma.$transaction(async (tx) => {
+      if (credential) {
+        await tx.account.update({
+          where: { id: credential.id },
+          data: { password },
+        })
+      } else {
+        await tx.account.create({
+          data: {
+            userId: existing.id,
+            accountId: existing.id,
+            providerId: "credential",
+            password,
+          },
+        })
+      }
       // A reset is also how a locked-out admin gets back in, so a stale
       // unverified flag must not keep them out.
-      prisma.user.update({
+      await tx.user.update({
         where: { id: existing.id },
         data: { emailVerified: true },
-      }),
+      })
+      await tx.auditLog.create({
+        data: {
+          action: "PASSWORD_RESET_COMPLETED",
+          entityType: "User",
+          entityId: existing.id,
+          metadata: { via: "create-teacher" },
+        },
+      })
       // Sign out everywhere: whoever knew the old password keeps no session.
-      prisma.session.deleteMany({ where: { userId: existing.id } }),
-    ])
-    return "password-reset"
+      return revokeUserSessionsInTx(tx, existing.id)
+    })
+    return (await endOlderSessions(existing.id, tokens))
+      ? "password-reset"
+      : "password-reset-sessions-kept"
   }
 
   const name = options.name
@@ -197,6 +263,14 @@ export async function createTeacher(
         accountId: user.id,
         providerId: "credential",
         password,
+      },
+    })
+    await tx.auditLog.create({
+      data: {
+        action: "USER_CREATED",
+        entityType: "User",
+        entityId: user.id,
+        metadata: { via: "create-teacher", role: options.role },
       },
     })
   })
@@ -224,6 +298,12 @@ async function main() {
       console.log(
         `Password for ${options.email} reset; its sessions were signed out.`
       )
+      break
+    case "password-reset-sessions-kept":
+      console.error(
+        `error: the password for ${options.email} was changed, but its old sessions could not be removed from Redis and may still work. Make sure Redis is running, then run the same command again.`
+      )
+      process.exitCode = 1
       break
   }
   const { prisma } = await import("@/lib/prisma")

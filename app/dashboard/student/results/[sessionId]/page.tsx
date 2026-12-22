@@ -7,6 +7,8 @@ import { auth } from "@/lib/auth"
 import { prisma } from "@/lib/prisma"
 import { regradeFlaggedSessions } from "@/lib/finalize-session"
 import { sanitizeQuestion } from "@/lib/exam-session"
+import { areResultsVisible } from "@/lib/result-visibility"
+import { isSubmitted } from "@/lib/session-state"
 import { PageHeader } from "@/components/dashboard/page-header"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
@@ -43,9 +45,8 @@ export default async function StudentResultPage({ params }: Params) {
   if (!examSession || examSession.userId !== session.user.id) notFound()
 
   const { exam } = examSession
-  const resultsVisible =
-    exam.showResults && (exam.status === "GRADED" || exam.status === "ARCHIVED")
-  if (!resultsVisible) redirect("/dashboard/student")
+  if (!isSubmitted(examSession.status) || !areResultsVisible(exam))
+    redirect("/dashboard/student")
 
   const answersByQuestion = new Map(
     examSession.answers.map((a) => [a.questionId, a.content])

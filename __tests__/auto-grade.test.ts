@@ -79,6 +79,22 @@ const fillBlankConfig: FillBlankConfig = {
 }
 
 describe("autoGrade FILL_IN_THE_BLANK", () => {
+  it("never credits an empty blank, even if a blank accepted answer was saved", () => {
+    const config: FillBlankConfig = {
+      template: "{1}",
+      blanks: [{ id: "1", acceptedAnswers: [" "], caseSensitive: false }],
+    }
+    expect(autoGrade("FILL_IN_THE_BLANK", config, null, 4)?.points).toBe(0)
+    expect(
+      autoGrade(
+        "FILL_IN_THE_BLANK",
+        config,
+        { type: "FILL_IN_THE_BLANK", blanks: [{ id: "1", value: "  " }] },
+        4
+      )?.points
+    ).toBe(0)
+  })
+
   it("awards proportional points per correct blank", () => {
     const result = autoGrade(
       "FILL_IN_THE_BLANK",

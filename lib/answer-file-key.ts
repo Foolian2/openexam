@@ -17,7 +17,8 @@
  */
 
 /** Extension as produced by the upload route: lowercase, dot-prefixed, no separators. */
-export const FILE_EXTENSION_RE = /^\.[a-z0-9]{1,16}$/
+export const FILE_EXTENSION_PATTERN = "\\.[a-z0-9]{1,16}"
+export const FILE_EXTENSION_RE = new RegExp(`^${FILE_EXTENSION_PATTERN}$`)
 
 /** The random per-upload filename: a v4 UUID plus an extension. */
 export const FILE_NAME_RE =

@@ -2,11 +2,13 @@
 # One-command production deploy (PRD §15.3): build images, run migrations,
 # roll the stack, then reload nginx so it re-resolves the web replica IPs
 # (its upstream DNS is resolved once at startup and goes stale after
-# containers are replaced).
+# containers are replaced). Exit status 3: the migration step failed, and web
+# and ws-backend were not replaced.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 source scripts/lib/production-compose.sh
+source scripts/lib/failed-migrations.sh
 # The monitoring services are behind a compose profile (opt-in). Once
 # scripts/setup-monitoring.sh has rendered alertmanager's config, deploys
 # include them so their images and definitions stay current like the rest.
@@ -106,9 +108,32 @@ echo "Deploying ${IMAGE_TAG}."
 
 "${COMPOSE[@]}" build
 
-# Move :latest to what was just built, so a bare `docker compose up` (without
-# IMAGE_TAG in the environment) keeps resolving to the current deploy rather
-# than to whatever happened to be tagged latest first.
+# The new release's migrations run on their own, before `up` touches web or
+# ws-backend: if one fails, the old containers keep serving. (`run` first starts
+# postgres and waits until it is healthy, so this also works on a fresh host.)
+# From here to the end of the roll the old code runs against the new schema;
+# migrations have to be expand/contract for that, as rollback.sh needs anyway.
+# `up` below runs the migrate service again, with nothing left to apply.
+if ! "${COMPOSE[@]}" run --rm -T migrate </dev/null; then
+  echo >&2
+  echo "ERROR: the database migration step failed (output above). web and ws-backend were" >&2
+  echo "       not replaced, and nothing was recorded in $DEPLOY_HISTORY. What was already" >&2
+  echo "       applied to the database stays applied." >&2
+  if ! failed=$(failed_migrations); then
+    echo "       Could not ask the database whether a failed migration is recorded." >&2
+  elif [ -z "$failed" ]; then
+    echo "       No failed migration is recorded. Fix the cause and run ./scripts/deploy.sh again." >&2
+  else
+    failed_migration_help "$IMAGE_TAG" "$failed" >&2
+    echo "Finally fix the migration (or the data it tripped over), commit, and run ./scripts/deploy.sh again." >&2
+  fi
+  exit 3
+fi
+
+# Move :latest to what was just built (only now that it has migrated), so a
+# bare `docker compose up` (without IMAGE_TAG in the environment) keeps
+# resolving to the current deploy rather than to whatever happened to be tagged
+# latest first.
 for image in "${BUILT_IMAGES[@]}"; do
   docker tag "${image}:${IMAGE_TAG}" "${image}:latest"
 done
@@ -123,16 +148,6 @@ prometheus_sync_config || {
 }
 
 "${COMPOSE[@]}" up -d --remove-orphans
-
-# Belt-and-suspenders: web already depends on migrate completing successfully,
-# but surface a failed migration loudly instead of a vague dependency error.
-# (`docker compose wait` errors on already-exited containers, so read the
-# recorded exit code instead.)
-if [ "$("${COMPOSE[@]}" ps -a migrate --format '{{.ExitCode}}')" != "0" ]; then
-  echo "ERROR: migration failed:"
-  "${COMPOSE[@]}" logs migrate
-  exit 1
-fi
 
 "${COMPOSE[@]}" exec nginx nginx -s reload
 

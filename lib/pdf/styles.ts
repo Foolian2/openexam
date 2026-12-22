@@ -1,5 +1,6 @@
 import { Font, StyleSheet } from "@react-pdf/renderer"
 import path from "node:path"
+import { breakLongWords } from "./layout"
 
 // PDF standard fonts use WinAnsi encoding and cannot render Greek letters or
 // many math symbols. Embed local fonts so printing never depends on a CDN or
@@ -26,6 +27,8 @@ Font.register({
   family: "DejaVu Sans Mono",
   src: path.join(fontDirectory, "DejaVuSansMono.ttf"),
 })
+
+Font.registerHyphenationCallback(breakLongWords)
 
 export const pdfColors = {
   ink: "#0f172a",

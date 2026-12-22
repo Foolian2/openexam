@@ -4,6 +4,7 @@
 #   ./scripts/rollback.sh              # back to the previous deploy
 #   ./scripts/rollback.sh a1b2c3d      # back to a specific tag
 #   ./scripts/rollback.sh a1b2c3d --force
+#   ./scripts/rollback.sh --resolve-failed-migration
 #
 # This re-points running containers at an image that is already on the host.
 # It does not build, so it takes seconds — which is the entire point. The
@@ -16,25 +17,40 @@
 #     under a migrated schema is the risk the guard below exists for.
 #   - roll postgres back. See that service's comment in docker-compose.prod.yml.
 #   - rewrite .deploy-history. A later ./scripts/deploy.sh rolls forward again.
+#
+# While a failed migration is recorded it refuses: the target's own migrate step
+# would fail (P3009). --resolve-failed-migration marks it as rolled back first;
+# pass it only after checking that nothing of the migration is left.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 source scripts/lib/production-compose.sh
+source scripts/lib/failed-migrations.sh
 DEPLOY_HISTORY=.deploy-history
 # postgres is deliberately absent — see the header.
 ROLLED_IMAGES=(openexam-web openexam-migrate openexam-ws-backend)
 
 force=false
+resolve_failed=false
 target=""
 for arg in "$@"; do
   case "$arg" in
     --force) force=true ;;
+    --resolve-failed-migration) resolve_failed=true ;;
     -*) echo "ERROR: unknown flag $arg" >&2; exit 1 ;;
     *) target="$arg" ;;
   esac
 done
 
 [ -f .env.prod ] || { echo "ERROR: .env.prod missing (copy .env.example)" >&2; exit 1; }
+
+# ---------------------------------------------------------- failed migrations
+
+if ! failed=$(failed_migrations); then
+  echo "WARNING: cannot ask the database for failed migrations." >&2
+  $force || { echo "Refusing without --force." >&2; exit 1; }
+  failed=""
+fi
 
 # ---------------------------------------------------------------- target tag
 
@@ -48,8 +64,11 @@ if [ -z "$target" ]; then
   # most recent entry with a *different* tag — a redeploy of the same commit
   # (e.g. after an env-var change) appends a duplicate of the current tag,
   # and that duplicate is not a previous deploy to roll back to.
-  target=$(awk '{ tags[NR] = $1 }
+  # With a failed migration, the deploy after the last line never happened:
+  # the last line is the release to bring back, not the one to leave.
+  target=$(awk -v failed="${failed:+1}" '{ tags[NR] = $1 }
     END {
+      if (failed) { print tags[NR]; exit }
       current = tags[NR]
       for (i = NR - 1; i >= 1; i--) {
         if (tags[i] != current) { print tags[i]; exit }
@@ -69,6 +88,20 @@ for image in "${ROLLED_IMAGES[@]}"; do
     exit 1
   fi
 done
+
+if [ -n "$failed" ] && ! $resolve_failed; then
+  echo "A database migration failed (or is still running). Every release, ${target} too, runs" >&2
+  echo "\`prisma migrate deploy\` before web starts, and that refuses while this is recorded:" >&2
+  echo "rolling back now would take the site down." >&2
+  echo "If deploy.sh stopped at the migration step, web and ws-backend were never replaced" >&2
+  echo "and no rollback is needed: only mark the migration, then deploy a fix." >&2
+  echo >&2
+  failed_migration_help "$target" "$failed" >&2
+  echo >&2
+  echo "To mark it and roll back to ${target} in one go, once you have checked:" >&2
+  echo "  ./scripts/rollback.sh ${target} --resolve-failed-migration" >&2
+  exit 1
+fi
 
 # --------------------------------------------------------- migration guard
 
@@ -110,6 +143,13 @@ else
 fi
 
 # ------------------------------------------------------------------ roll it
+
+# Only here, after every refusal above: nothing is changed by a refused run.
+for name in $failed; do
+  echo "Marking the failed migration ${name} as rolled back."
+  IMAGE_TAG="$target" "${COMPOSE[@]}" run --rm --no-deps -T migrate \
+    pnpm prisma migrate resolve --rolled-back "$name" </dev/null
+done
 
 echo "Rolling back to ${target}."
 IMAGE_TAG="$target" "${COMPOSE[@]}" up -d --no-build web ws-backend

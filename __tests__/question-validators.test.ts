@@ -58,6 +58,14 @@ describe("FILL_IN_THE_BLANK config", () => {
     caseSensitive: false,
   })
 
+  it("rejects an accepted answer that is only whitespace", () => {
+    const r = configSchemaByType.FILL_IN_THE_BLANK.safeParse({
+      template: "A {1}",
+      blanks: [{ ...blank("1"), acceptedAnswers: [" "] }],
+    })
+    expect(messages(r).join()).toMatch(/Antwort darf nicht leer sein/)
+  })
+
   it("accepts matching placeholders and blanks", () => {
     const r = configSchemaByType.FILL_IN_THE_BLANK.safeParse({
       template: "A {1} B {3}",

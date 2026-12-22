@@ -20,8 +20,6 @@ import {
   Archive,
   ArchiveRestore,
   Printer,
-  Eye,
-  EyeOff,
 } from "lucide-react"
 import { apiMutateToast } from "@/lib/api-mutate-toast"
 import {
@@ -33,7 +31,6 @@ import {
   TableRow,
 } from "@/components/ui/table"
 import { Button } from "@/components/ui/button"
-import { Badge } from "@/components/ui/badge"
 import { Input } from "@/components/ui/input"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import {
@@ -69,6 +66,7 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip"
 import { ExamStatusBadge } from "./exam-status-badge"
+import { ResultsBadge } from "./results-badge"
 import { AccessCodeChip } from "./access-code-chip"
 import { NewExamDialog } from "./new-exam-dialog"
 import { DataTablePagination } from "@/components/shared/data-table-pagination"
@@ -99,10 +97,11 @@ interface Exam {
   totalPoints: number
   folderId: string | null
   showResults: boolean
+  statusBeforeArchive: ExamStatus | null
   _count: { questions: number }
 }
 
-const RESULTS_VISIBLE_STATUSES: ExamStatus[] = ["CLOSED", "GRADED", "ARCHIVED"]
+const RESULTS_STATUSES: ExamStatus[] = ["CLOSED", "GRADED", "ARCHIVED"]
 
 interface ExamFolder {
   id: string
@@ -371,28 +370,8 @@ export function ExamListTable({
                     <TableCell>
                       <div className="flex flex-wrap items-center gap-1.5">
                         <ExamStatusBadge status={exam.status} />
-                        {RESULTS_VISIBLE_STATUSES.includes(exam.status) && (
-                          <Tooltip>
-                            <TooltipTrigger asChild>
-                              <Badge
-                                variant={
-                                  exam.showResults ? "default" : "secondary"
-                                }
-                                className={
-                                  exam.showResults
-                                    ? "bg-success text-success-foreground"
-                                    : "text-muted-foreground"
-                                }
-                              >
-                                {exam.showResults ? <Eye /> : <EyeOff />}
-                              </Badge>
-                            </TooltipTrigger>
-                            <TooltipContent>
-                              {exam.showResults
-                                ? "Ergebnisse für Schüler:innen sichtbar"
-                                : "Ergebnisse für Schüler:innen verborgen"}
-                            </TooltipContent>
-                          </Tooltip>
+                        {RESULTS_STATUSES.includes(exam.status) && (
+                          <ResultsBadge exam={exam} />
                         )}
                       </div>
                     </TableCell>

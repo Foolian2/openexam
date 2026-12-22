@@ -3,9 +3,15 @@ import { requireStaff } from "@/lib/api-auth"
 import { prisma } from "@/lib/prisma"
 import { Prisma } from "@/generated/prisma/client"
 import { getClientIp } from "@/lib/client-ip"
+import {
+  CLASS_LOCK_TX_OPTIONS,
+  databaseNow,
+  lockExamSessions,
+} from "@/lib/exam-session-locks"
 import { finalizeSession } from "@/lib/finalize-session"
 import { ACTIVE_STATUSES } from "@/lib/session-state"
 import { ApiError, notFound } from "@/lib/api-response"
+import { toExamResponse } from "@/lib/exam-response"
 
 type Params = { params: Promise<{ id: string }> }
 
@@ -23,7 +29,6 @@ export async function POST(request: NextRequest, { params }: Params) {
   if (!exam || exam.creatorId !== session.user.id) {
     return notFound("Prüfung nicht gefunden")
   }
-  const now = new Date()
   let result
   try {
     result = await prisma.$transaction(async (tx) => {
@@ -31,7 +36,7 @@ export async function POST(request: NextRequest, { params }: Params) {
       // can't both force-submit sessions and both write an audit entry.
       const gate = await tx.exam.updateMany({
         where: { id, status: "ACTIVE" },
-        data: { status: "CLOSED", closedAt: now },
+        data: { status: "CLOSED" },
       })
       if (gate.count === 0) {
         throw new ApiError(
@@ -40,16 +45,28 @@ export async function POST(request: NextRequest, { params }: Params) {
           "Nur aktive Prüfungen können beendet werden"
         )
       }
+      // Wait for every answer save in flight before reading the clock, see
+      // lib/exam-session-locks.ts. WAITING rows are locked too, so that a late
+      // join still converting one cannot slip an unlocked session into the
+      // claim below. Answers carry the ws-backend's receive time, so this
+      // relies on both clocks being synchronized (as for locking a session).
+      await lockExamSessions(tx, id, [...ACTIVE_STATUSES, "WAITING"])
+      const closedAt = await databaseNow(tx)
+      const updatedExam = await tx.exam.update({
+        where: { id },
+        data: { closedAt },
+      })
       // Claim and return only rows this UPDATE actually changed. A concurrent
       // submit or deadline sweep can win the row first; the status predicate
       // is rechecked after any row-lock wait, so close never overwrites that
       // terminal submission or finalizes the same session twice.
       //
-      // Order is load-bearing: this claim must stay AFTER the exam-status
-      // UPDATE above. joinActiveExam (lib/join-active-exam.ts) holds the exam
-      // row FOR SHARE through its INSERT, so the UPDATE serializes behind an
-      // admitted join; claiming first would run on a snapshot where that
-      // session is not committed yet and silently miss it. Do not reorder.
+      // Order is load-bearing: the session locks and this claim must stay AFTER
+      // the exam-status UPDATE above. joinActiveExam (lib/join-active-exam.ts)
+      // holds the exam row FOR SHARE through its INSERT, so the UPDATE
+      // serializes behind an admitted join; claiming first would run on a
+      // snapshot where that session is not committed yet and silently miss it.
+      // Do not reorder.
       //
       // The pending marker commits with the claim: if this process dies
       // before finalization finishes, the deadline sweeper picks the rows up.
@@ -57,7 +74,7 @@ export async function POST(request: NextRequest, { params }: Params) {
         UPDATE "ExamSession"
         SET "status" = 'AUTO_SUBMITTED',
             "submissionType" = 'TEACHER_FORCED',
-            "submittedAt" = ${now},
+            "submittedAt" = ${closedAt},
             "deadlineFinalizationPending" = true
         WHERE "examId" = ${id}
           AND "status"::text IN (${Prisma.join(ACTIVE_STATUSES)})
@@ -82,12 +99,11 @@ export async function POST(request: NextRequest, { params }: Params) {
         ],
         skipDuplicates: true,
       })
-      const updatedExam = await tx.exam.findUniqueOrThrow({ where: { id } })
       return {
         forcedSessionIds: forcedSessions.map((s) => s.id),
         updatedExam,
       }
-    })
+    }, CLASS_LOCK_TX_OPTIONS)
   } catch (e) {
     if (e instanceof ApiError) {
       return e.toResponse()
@@ -130,7 +146,7 @@ export async function POST(request: NextRequest, { params }: Params) {
   }
 
   return NextResponse.json({
-    exam: updatedExam,
+    exam: toExamResponse(updatedExam),
     forcedSubmissions: forcedSessionIds.length,
   })
 }

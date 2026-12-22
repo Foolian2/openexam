@@ -28,6 +28,7 @@ vi.mock("@/lib/api-auth", () => ({
   requireStaff: vi.fn(async () => ({ user: { id: m.userId } })),
 }))
 vi.mock("@/lib/audit", () => ({ createAuditLog: m.audit }))
+vi.mock("@/lib/redis", () => ({ redis: { publish: vi.fn() } }))
 vi.mock("@/lib/finalize-session", () => ({ finalizeSession: m.finalize }))
 const url = process.env.TEST_DATABASE_URL
 
@@ -184,6 +185,167 @@ describe.skipIf(!url)("exam lifecycle against Postgres", () => {
     })
     expect(claimed.status).toBe("AUTO_SUBMITTED")
     expect(claimed.submissionType).toBe("TEACHER_FORCED")
+  })
+  /** Holds a session row lock in an open transaction until `release`. */
+  async function holdSession(
+    id: string,
+    mode: "SHARE" | "UPDATE",
+    options?: { timeout: number }
+  ) {
+    let locked!: () => void, release!: () => void
+    const ready = new Promise<void>((r) => {
+        locked = r
+      }),
+      held = new Promise<void>((r) => {
+        release = r
+      })
+    let alsoLock: string | undefined
+    const done = db.$transaction(async (tx) => {
+      await tx.$queryRawUnsafe(
+        `SELECT id FROM "ExamSession" WHERE id = $1 FOR ${mode}`,
+        id
+      )
+      locked()
+      await held
+      if (alsoLock) {
+        await tx.$queryRawUnsafe(
+          `SELECT id FROM "ExamSession" WHERE id = $1 FOR ${mode}`,
+          alsoLock
+        )
+      }
+    }, options)
+    await ready
+    return {
+      done,
+      release: (next?: string) => {
+        alsoLock = next
+        release()
+      },
+    }
+  }
+  async function closeViaRoute() {
+    const { POST } = await import("@/app/api/exams/[id]/close/route")
+    return POST(
+      new NextRequest(`http://localhost/api/exams/${examId}/close`, {
+        method: "POST",
+      }),
+      { params: Promise.resolve({ id: examId }) }
+    )
+  }
+  it("closes with a time no earlier than a save it had to wait for", async () => {
+    const { id } = await db.examSession.create({ data: create() })
+    // The ws-backend's save check: a share lock on the session row while the
+    // answer is written to Redis. An answer received after submittedAt is
+    // dropped by the flush, although it has been acknowledged.
+    const save = await holdSession(id, "SHARE")
+    const closing = closeViaRoute()
+    let receivedAt: Date
+    try {
+      await waitForLock('"ExamSession"')
+      await new Promise((r) => setTimeout(r, 20))
+      receivedAt = new Date()
+      await new Promise((r) => setTimeout(r, 20))
+    } finally {
+      save.release()
+      await save.done
+    }
+    expect((await closing).status).toBe(200)
+    const session = await db.examSession.findUniqueOrThrow({ where: { id } })
+    const exam = await db.exam.findUniqueOrThrow({ where: { id: examId } })
+    expect(session.submittedAt!.getTime()).toBeGreaterThanOrEqual(
+      receivedAt.getTime()
+    )
+    expect(exam.closedAt).toEqual(session.submittedAt)
+  })
+  it("closes although it waits for saves longer than Prisma's default timeout", async () => {
+    const { id } = await db.examSession.create({ data: create() })
+    const save = await holdSession(id, "SHARE", { timeout: 15_000 })
+    const closing = closeViaRoute()
+    // Prisma gives an interactive transaction 5 s; slow saves of a class can
+    // add up to more, and the close must not fail because of them.
+    await new Promise((r) => setTimeout(r, 5_500))
+    save.release()
+    await save.done
+    expect((await closing).status).toBe(200)
+    const session = await db.examSession.findUniqueOrThrow({ where: { id } })
+    expect(session.status).toBe("AUTO_SUBMITTED")
+  }, 20_000)
+
+  it("stamps UTC when the database server runs in another time zone", async () => {
+    const { id } = await db.examSession.create({ data: create() })
+    const zoned = new PrismaClient({
+      adapter: new PrismaPg({
+        connectionString: url!,
+        options: "-c TimeZone=Asia/Kolkata",
+      }),
+    })
+    m.client = zoned
+    try {
+      const before = Date.now()
+      expect((await closeViaRoute()).status).toBe(200)
+      const after = Date.now()
+      const session = await db.examSession.findUniqueOrThrow({ where: { id } })
+      const exam = await db.exam.findUniqueOrThrow({ where: { id: examId } })
+      expect(exam.closedAt).toEqual(session.submittedAt)
+      // A minute of slack for a database host with its own clock.
+      expect(exam.closedAt!.getTime()).toBeGreaterThan(before - 60_000)
+      expect(exam.closedAt!.getTime()).toBeLessThan(after + 60_000)
+    } finally {
+      await zoned.$disconnect()
+    }
+  })
+  it("extends all sessions without deadlocking an answer flush", async () => {
+    // Stored in the reverse of id order, so that an UPDATE which locks in
+    // scan order takes "z" before "a".
+    const run = randomUUID()
+    const other = await db.user.create({
+      data: {
+        id: `u2-${run}`,
+        name: "Second student",
+        email: `lifecycle-${run}@test.invalid`,
+      },
+    })
+    try {
+      const first = await db.user.create({
+        data: {
+          id: `u1-${run}`,
+          name: "First student",
+          email: `lifecycle-first-${run}@test.invalid`,
+        },
+      })
+      const later = `z-${run}`,
+        earlier = `a-${run}`
+      await db.examSession.create({
+        data: { ...create(), id: later, userId: first.id },
+      })
+      await db.examSession.create({
+        data: { ...create(), id: earlier, userId: other.id },
+      })
+      // FlushAnswers locks its sessions in id order.
+      const flush = await holdSession(earlier, "UPDATE")
+      const { POST } = await import("@/app/api/exams/[id]/extend/route")
+      const extending = POST(
+        new NextRequest(`http://localhost/api/exams/${examId}/extend`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ minutes: 5 }),
+        }),
+        { params: Promise.resolve({ id: examId }) }
+      )
+      try {
+        await waitForLock('"ExamSession"')
+      } finally {
+        flush.release(later)
+      }
+      const [, res] = await Promise.all([flush.done, extending])
+      expect(res.status).toBe(200)
+      expect(await res.json()).toMatchObject({ sessionsAffected: 2 })
+    } finally {
+      await db.examSession.deleteMany({ where: { examId } })
+      await db.user.deleteMany({
+        where: { id: { in: [`u1-${run}`, `u2-${run}`] } },
+      })
+    }
   })
   it("coalesces simultaneous first joins and preserves supported session IDs", async () => {
     const { joinActiveExam } = await import("@/lib/join-active-exam")

@@ -30,7 +30,10 @@ function jsonRequest(url: string, body: unknown): NextRequest {
   return new NextRequest(url, {
     method: "POST",
     body: JSON.stringify(body),
-    headers: { "Content-Type": "application/json", origin: "http://localhost:3000" },
+    headers: {
+      "Content-Type": "application/json",
+      origin: "http://localhost:3000",
+    },
   })
 }
 
@@ -51,7 +54,9 @@ const BANK_ID = "c000000000000000000000004"
 
 beforeEach(() => {
   vi.clearAllMocks()
-  authMock.api.getSession.mockResolvedValue({ user: { id: "teacher1", role: "TEACHER" } })
+  authMock.api.getSession.mockResolvedValue({
+    user: { id: "teacher1", role: "TEACHER" },
+  })
   auditLogMock.createAuditLog.mockResolvedValue(undefined)
 })
 
@@ -703,6 +708,40 @@ describe("POST /api/question-bank/import", () => {
       jsonRequest("http://localhost/api/question-bank/import", {
         items: Array.from({ length: 101 }, () => validShortAnswer),
       })
+    )
+    expect(res.status).toBe(422)
+  })
+})
+
+describe("GET /api/question-bank/export", () => {
+  it("exports every question once although the bank changes between the pages", async () => {
+    const id = (n: number) => `c${String(n).padStart(24, "0")}`
+    let bank = Array.from({ length: 150 }, (_, i) => ({ id: id(i) }))
+    prismaMock.questionBankItem.findMany.mockImplementation(
+      async ({ where, take }) =>
+        bank.filter((q) => q.id > (where.id?.gt ?? "")).slice(0, take)
+    )
+    const { GET } = await import("@/app/api/question-bank/export/route")
+    const page = async (after?: string) => {
+      const url = new URL("http://localhost/api/question-bank/export")
+      if (after) url.searchParams.set("after", after)
+      return (await GET(new NextRequest(url))).json()
+    }
+
+    const first = await page()
+    // An offset would now skip one question of the second page.
+    bank = bank.filter((q) => q.id !== id(3))
+    const second = await page(first.next)
+
+    expect(second.next).toBeNull()
+    const exported = [...first.items, ...second.items].map((q) => q.id)
+    expect(exported).toEqual(Array.from({ length: 150 }, (_, i) => id(i)))
+  })
+
+  it("rejects an unknown type", async () => {
+    const { GET } = await import("@/app/api/question-bank/export/route")
+    const res = await GET(
+      new NextRequest("http://localhost/api/question-bank/export?type=NOPE")
     )
     expect(res.status).toBe(422)
   })
