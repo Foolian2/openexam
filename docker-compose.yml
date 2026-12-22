@@ -76,16 +76,20 @@ services:
   # sign-up/sign-in/access-code join. Shares the redis service above via
   # REDIS_PREFIX instead of a dedicated instance of its own.
   cap:
-    # Same pinned image as docker-compose.prod.yml. Not :latest — that now
-    # resolves to Cap 4.x, whose migration (see the prod file) breaks the dev
-    # captcha flow until site secrets are reset by hand.
-    image: tiago2/cap:3.1.17@sha256:b47424a1b4ab3e6e7205ba1ed35fa25c8817c78bf0a82a0c7dac5d3393167a03
+    # Same pinned image as docker-compose.prod.yml. A site key created by
+    # Cap 3.1.10 or older needs its secret reset once: re-run
+    # scripts/create-cap-site-key.sh as shown in its header, then restart
+    # `pnpm dev`.
+    image: tiago2/cap:4.1.5@sha256:5d805b6aefe067d12e010424e4fa2fb9642f5c6bd3821a43b246be88fe63188d
     restart: unless-stopped
     environment:
       ADMIN_KEY: ${CAP_ADMIN_KEY:-dev-cap-admin-key-change-me}
       REDIS_URL: redis://redis:6379
       REDIS_PREFIX: "cap:"
       CORS_ORIGIN: ${NEXT_PUBLIC_BASE_URL:-http://localhost:3000}
+      # Same as docker-compose.prod.yml.
+      ANALYTICS: redis
+      CAP_UPDATE_CHECK: "0"
     # Published (unlike prod, where nothing but nginx/edge is exposed) because
     # `pnpm dev` runs on the host, not in this compose network, and needs to
     # reach both the siteverify API and the admin dashboard directly.

@@ -13,6 +13,16 @@ All notable changes to OpenExam are documented here. The format follows
 > students; unarchive and mark them as graded to release them. Exams archived
 > by a version that did not record this keep showing them.
 
+### Changed
+
+- Upgrade the Cap CAPTCHA from 3.1.17 to 4.1.5 and its widget to 0.1.69.
+  `deploy.sh` resets the site key's secret when Cap 4 would refuse it (keys
+  created by Cap 3.1.10 or older) and updates `CAP_SECRET_KEY` itself; deploy
+  between exams. Cap still keeps only hourly totals, no IP addresses, and does
+  not contact the Cap project. See DEPLOYMENT.md, "Cap 3 → Cap 4 upgrade".
+- Teacher registration gives up on an unresponsive Cap after 5 seconds and
+  rejects the attempt instead of hanging.
+
 ### Fixed
 
 - Close and extend exams while many answers are being saved, and never drop an

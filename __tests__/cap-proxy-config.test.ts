@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest"
+import { readFileSync } from "node:fs"
 import nextConfig from "@/next.config.mjs"
 import { PUBLIC_ROUTES } from "@/proxy"
 
@@ -19,5 +20,25 @@ describe("cap proxy configuration", () => {
 
   it("keeps /cap-api exempt from the proxy auth gate", () => {
     expect(PUBLIC_ROUTES).toContain("/cap-api")
+  })
+
+  // Cap 4 ignores forwarding headers it isn't told to trust; without this all
+  // visitors share one rate limit and a class locks itself out of sign-in.
+  it("has cap trust the client IP header nginx sets", () => {
+    const { settings } = JSON.parse(
+      readFileSync("infra/cap/settings.json", "utf8")
+    )
+    expect(settings.headers.ipHeader).toBe("X-Real-IP")
+
+    const location = readFileSync("nginx/nginx.conf", "utf8").match(
+      /location ~ "\^\/cap-api\/[\s\S]*?\n {8}\}/
+    )?.[0]
+    expect(location).toContain("proxy_set_header X-Real-IP $remote_addr;")
+
+    const compose = readFileSync("docker-compose.prod.yml", "utf8")
+    expect(compose).toContain("CAP_SETTINGS_FILE: /etc/cap/settings.json")
+    expect(compose).toContain(
+      "./infra/cap/settings.json:/etc/cap/settings.json:ro"
+    )
   })
 })
