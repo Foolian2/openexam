@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -552,9 +553,11 @@ func (r *Room) handleIntegrityEvent(ctx context.Context, c *Client, env protocol
 	}
 	st.lastIntegrityAt[data.Kind] = now
 
-	detail := data.Detail
+	// Postgres rejects NUL and a character cut in half, which would lose the
+	// event while its counter still advances.
+	detail := strings.ReplaceAll(data.Detail, "\x00", "")
 	if len(detail) > maxIntegrityDetailLen {
-		detail = detail[:maxIntegrityDetailLen]
+		detail = strings.ToValidUTF8(detail[:maxIntegrityDetailLen], "")
 	}
 
 	clientTime := now
@@ -578,7 +581,7 @@ func (r *Room) handleIntegrityEvent(ctx context.Context, c *Client, env protocol
 		persist = st.focusLossCount < maxStoredFocusLossEvents
 	}
 	sessionID, kind := c.sessionID, data.Kind
-	r.offloadDurable("integrity-write", func(ctx context.Context) {
+	write := func(ctx context.Context) integrityResult {
 		code := ""
 		if persist {
 			var err error
@@ -588,10 +591,15 @@ func (r *Room) handleIntegrityEvent(ctx context.Context, c *Client, env protocol
 				code = "" // I/O error: count and broadcast anyway, as before.
 			}
 		}
+		return integrityResult{client: c, kind: kind, detail: detail, code: code}
+	}
+	r.offloadDurable("integrity-write", func(ctx context.Context) {
 		select {
-		case r.integrityResults <- integrityResult{client: c, kind: kind, detail: detail, code: code}:
+		case r.integrityResults <- write(ctx):
 		case <-r.stopping:
 		}
+	}, func(ctx context.Context) {
+		r.handleIntegrityResult(write(ctx))
 	})
 }
 
