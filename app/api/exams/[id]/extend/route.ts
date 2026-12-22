@@ -59,11 +59,22 @@ export async function POST(request: NextRequest, { params }: Params) {
       // session writes below, which would otherwise let this endpoint still
       // extend sessions after the exam is CLOSED.
       const [lockedExam] = await tx.$queryRaw<{ status: string }[]>(Prisma.sql`
-        SELECT "status" FROM "Exam" WHERE "id" = ${examId} FOR UPDATE
+        SELECT "status" FROM "Exam" WHERE "id" = ${examId} FOR NO KEY UPDATE
       `)
       if (!lockedExam || lockedExam.status !== "ACTIVE") {
         throw new ApiError(409, "CONFLICT", "Prüfung ist nicht aktiv")
       }
+
+      // Lock the sessions in id order first, the order the ws-backend flusher
+      // uses (FlushAnswers, store.go). The bulk UPDATE below locks in scan
+      // order and could deadlock with a flush in progress.
+      await tx.$queryRaw(Prisma.sql`
+        SELECT "id" FROM "ExamSession"
+        WHERE "examId" = ${examId}
+          AND "status"::text IN (${Prisma.join(ACTIVE_STATUSES)})
+        ORDER BY "id"
+        FOR UPDATE
+      `)
 
       // Single set-based UPDATE instead of a per-session loop: the old loop
       // did three sequential round trips per candidate session inside one

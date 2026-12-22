@@ -83,6 +83,7 @@ func TestGetAnswerSaveStateReadsCommittedLifecycleRows(t *testing.T) {
 		t.Fatal(err)
 	}
 	poolConfig.ConnConfig.RuntimeParams["search_path"] = schema
+	poolConfig.ConnConfig.RuntimeParams["application_name"] = schema
 	pool, err := pgxpool.NewWithConfig(ctx, poolConfig)
 	if err != nil {
 		t.Fatal(err)
@@ -213,15 +214,18 @@ func TestGetAnswerSaveStateReadsCommittedLifecycleRows(t *testing.T) {
 	}
 
 	// Match exam-close ordering (parent Exam, then child ExamSession) while a
-	// save check is blocked. The check must wait on Exam before taking a share
-	// lock on the session, so close can update the child and commit without a
-	// PostgreSQL deadlock.
+	// save check is blocked. The check must wait on the session lock and then
+	// see the whole committed close, so it cannot report an open session under
+	// a closed exam, and close cannot deadlock against it.
 	closeTx, err := pool.Begin(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = closeTx.Rollback(context.Background()) }()
-	if err := closeTx.QueryRow(ctx, `SELECT id FROM "Exam" WHERE id='e' FOR UPDATE`).Scan(new(string)); err != nil {
+	if _, err := closeTx.Exec(ctx, `UPDATE "Exam" SET status='CLOSED', "closedAt"=now() WHERE id='e'`); err != nil {
+		t.Fatal(err)
+	}
+	if err := closeTx.QueryRow(ctx, `SELECT id FROM "ExamSession" WHERE id='s' FOR UPDATE`).Scan(new(string)); err != nil {
 		t.Fatal(err)
 	}
 	type lifecycleResult struct {
@@ -233,34 +237,158 @@ func TestGetAnswerSaveStateReadsCommittedLifecycleRows(t *testing.T) {
 		state, err := New(pool).GetAnswerSaveState(ctx, "e", "s", time.Now())
 		checked <- lifecycleResult{state: state, err: err}
 	}()
-	deadline := time.Now().Add(3 * time.Second)
-	for {
-		var waiting int
-		if err := pool.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity
-			WHERE query LIKE '%SELECT id FROM "Exam" WHERE id=$1 FOR SHARE%'
-			AND wait_event_type = 'Lock'`).Scan(&waiting); err != nil {
-			t.Fatal(err)
-		}
-		if waiting > 0 {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("save-state query never waited on the parent Exam lock")
-		}
-		time.Sleep(time.Millisecond)
-	}
+	waitForLockedQuery(t, ctx, pool, `SELECT id FROM "ExamSession" WHERE id=$1 AND "examId"=$2 FOR SHARE`)
 	if _, err := closeTx.Exec(ctx, `UPDATE "ExamSession" SET status='AUTO_SUBMITTED', "submittedAt"=now() WHERE id='s'`); err != nil {
 		t.Fatalf("close-side session update deadlocked: %v", err)
-	}
-	if _, err := closeTx.Exec(ctx, `UPDATE "Exam" SET status='CLOSED', "closedAt"=now() WHERE id='e'`); err != nil {
-		t.Fatal(err)
 	}
 	if err := closeTx.Commit(ctx); err != nil {
 		t.Fatal(err)
 	}
 	result := <-checked
-	if result.err != nil || result.state.ExamStatus != "CLOSED" {
+	if result.err != nil || result.state.ExamStatus != "CLOSED" || result.state.SessionStatus != "AUTO_SUBMITTED" {
 		t.Fatalf("save check after close: state=%+v err=%v", result.state, result.err)
+	}
+}
+
+func waitForLockedQuery(t *testing.T, ctx context.Context, pool *pgxpool.Pool, query string) {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		var waiting bool
+		// Matched against this test's own connections only (CI shares the server).
+		if err := pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM pg_stat_activity
+			WHERE application_name = current_setting('application_name')
+			AND position($1 in query) > 0 AND wait_event_type = 'Lock')`, query).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+		if waiting {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("query never waited on a lock: %s", query)
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+// testClosePool is an exam with two running sessions in its own schema, for the
+// interplay of answer saves with exam close.
+func testClosePool(t *testing.T) (context.Context, *pgxpool.Pool) {
+	t.Helper()
+	ctx, setup, _, _ := testPostgres(t)
+	if _, err := setup.Exec(ctx, `CREATE TABLE "Exam" (id text PRIMARY KEY, status text NOT NULL, "closedAt" timestamp(3));
+ ALTER TABLE "ExamSession" ADD COLUMN "examId" text NOT NULL DEFAULT 'e', ADD COLUMN "startedAt" timestamp(3) DEFAULT '2026-01-01', ADD COLUMN "effectiveEndTime" timestamp(3), ADD COLUMN "activeAuthSessionId" text, ADD COLUMN "activeDeviceId" text;
+ INSERT INTO "Exam" (id, status) VALUES ('e', 'ACTIVE');
+ INSERT INTO "ExamSession" (id) VALUES ('s2');`); err != nil {
+		t.Fatal(err)
+	}
+	var schema string
+	if err := setup.QueryRow(ctx, `SHOW search_path`).Scan(&schema); err != nil {
+		t.Fatal(err)
+	}
+	config, err := pgxpool.ParseConfig(os.Getenv("TEST_DATABASE_URL"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	config.ConnConfig.RuntimeParams["search_path"] = schema
+	config.ConnConfig.RuntimeParams["application_name"] = schema
+	// Both sides of each test need a connection while another one is waiting.
+	config.MaxConns = 6
+	pool, err := pgxpool.NewWithConfig(ctx, config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	return ctx, pool
+}
+
+// The save check must not lock the Exam row. Postgres lets new share lockers
+// join past a waiting writer, so constantly overlapping saves would keep close
+// and extend from ever getting that row.
+func TestOverlappingAnswerSavesDoNotBlockTheExamUpdate(t *testing.T) {
+	ctx, pool := testClosePool(t)
+	st := New(pool)
+	err := st.WithAnswerSaveState(ctx, "e", "s", time.Now(), func(*AnswerSaveState) error {
+		return st.WithAnswerSaveState(ctx, "e", "s2", time.Now(), func(*AnswerSaveState) error {
+			tx, err := pool.Begin(ctx)
+			if err != nil {
+				return err
+			}
+			defer func() { _ = tx.Rollback(context.Background()) }()
+			if _, err := tx.Exec(ctx, `SET LOCAL lock_timeout='500ms'`); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(ctx, `UPDATE "Exam" SET status='CLOSED' WHERE id='e'`); err != nil {
+				return fmt.Errorf("exam update behind running saves: %w", err)
+			}
+			return tx.Commit(ctx)
+		})
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A save that arrives while close is in flight and is accepted must end up in
+// Postgres. The close statements mirror app/api/exams/[id]/close/route.ts: its
+// timestamp is read only after the session rows are locked, which waits for
+// every running save.
+func TestAnswerAcceptedDuringCloseIsStored(t *testing.T) {
+	ctx, pool := testClosePool(t)
+	st := New(pool)
+	closeTx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = closeTx.Rollback(context.Background()) }()
+	if _, err := closeTx.Exec(ctx, `UPDATE "Exam" SET status='CLOSED' WHERE id='e' AND status='ACTIVE'`); err != nil {
+		t.Fatal(err)
+	}
+	const lockSessions = `SELECT id FROM "ExamSession" WHERE "examId"='e' AND status IN ('IN_PROGRESS','LOCKED','WAITING') ORDER BY id FOR UPDATE`
+	closed := make(chan error, 1)
+	finishClose := func() error {
+		if _, err := closeTx.Exec(ctx, lockSessions); err != nil {
+			return err
+		}
+		if _, err := closeTx.Exec(ctx, `WITH t AS (UPDATE "Exam" SET "closedAt"=clock_timestamp() AT TIME ZONE 'UTC' WHERE id='e' RETURNING "closedAt")
+			UPDATE "ExamSession" SET status='AUTO_SUBMITTED', "submittedAt"=t."closedAt" FROM t WHERE "examId"='e'`); err != nil {
+			return err
+		}
+		return closeTx.Commit(ctx)
+	}
+
+	time.Sleep(5 * time.Millisecond)
+	received := time.Now()
+	err = st.WithAnswerSaveState(ctx, "e", "s", received, func(state *AnswerSaveState) error {
+		if state.ExamStatus != "ACTIVE" || state.SessionStatus != "IN_PROGRESS" || state.SubmittedAt != nil {
+			return fmt.Errorf("save was not accepted: %+v", state)
+		}
+		go func() { closed <- finishClose() }()
+		// The callback is the Redis write; close must wait for it to finish
+		// before it reads the time.
+		waitForLockedQuery(t, ctx, pool, lockSessions)
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := <-closed; err != nil {
+		t.Fatal(err)
+	}
+	if err := st.FlushAnswers(ctx, []AnswerUpsert{{SessionID: "s", QuestionID: "q", Content: []byte(`{"v":1}`), ReceivedAt: &received}}); err != nil {
+		t.Fatal(err)
+	}
+	var stored int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM "Answer" WHERE "sessionId"='s'`).Scan(&stored); err != nil {
+		t.Fatal(err)
+	}
+	if stored != 1 {
+		t.Fatal("an accepted answer was dropped by the close")
+	}
+	// The next save sees the committed close and is refused.
+	after, err := st.GetAnswerSaveState(ctx, "e", "s", time.Now())
+	if err != nil || after.ExamStatus != "CLOSED" || after.ExamClosedAt == nil || after.SubmittedAt == nil {
+		t.Fatalf("save check after close: state=%+v err=%v", after, err)
 	}
 }
 

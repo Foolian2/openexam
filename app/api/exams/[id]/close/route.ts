@@ -24,7 +24,6 @@ export async function POST(request: NextRequest, { params }: Params) {
   if (!exam || exam.creatorId !== session.user.id) {
     return notFound("Prüfung nicht gefunden")
   }
-  const now = new Date()
   let result
   try {
     result = await prisma.$transaction(async (tx) => {
@@ -32,7 +31,7 @@ export async function POST(request: NextRequest, { params }: Params) {
       // can't both force-submit sessions and both write an audit entry.
       const gate = await tx.exam.updateMany({
         where: { id, status: "ACTIVE" },
-        data: { status: "CLOSED", closedAt: now },
+        data: { status: "CLOSED" },
       })
       if (gate.count === 0) {
         throw new ApiError(
@@ -41,16 +40,43 @@ export async function POST(request: NextRequest, { params }: Params) {
           "Nur aktive Prüfungen können beendet werden"
         )
       }
+      // Wait for every answer save in flight before reading the clock. The
+      // ws-backend holds a share lock on the session row while it buffers an
+      // answer, and its flush drops an answer received after submittedAt: a
+      // time taken before these locks would discard answers already
+      // acknowledged. WAITING rows are locked too, so that a late join still
+      // converting one cannot slip an unlocked session into the claim below.
+      // ORDER BY id is the flusher's lock order (FlushAnswers, store.go).
+      await tx.$queryRaw(Prisma.sql`
+        SELECT "id" FROM "ExamSession"
+        WHERE "examId" = ${id}
+          AND "status"::text IN (${Prisma.join([...ACTIVE_STATUSES, "WAITING"])})
+        ORDER BY "id"
+        FOR UPDATE
+      `)
+      // The database clock, read only now. AT TIME ZONE 'UTC' because the
+      // column holds UTC wall clock and @prisma/adapter-pg drops the offset of
+      // a timestamptz. Answers carry the ws-backend's receive time, so the
+      // comparison relies on both clocks being synchronized (as for locking a
+      // session).
+      const [{ closedAt }] = await tx.$queryRaw<
+        { closedAt: Date }[]
+      >(Prisma.sql`
+        UPDATE "Exam" SET "closedAt" = clock_timestamp() AT TIME ZONE 'UTC'
+        WHERE "id" = ${id}
+        RETURNING "closedAt"
+      `)
       // Claim and return only rows this UPDATE actually changed. A concurrent
       // submit or deadline sweep can win the row first; the status predicate
       // is rechecked after any row-lock wait, so close never overwrites that
       // terminal submission or finalizes the same session twice.
       //
-      // Order is load-bearing: this claim must stay AFTER the exam-status
-      // UPDATE above. joinActiveExam (lib/join-active-exam.ts) holds the exam
-      // row FOR SHARE through its INSERT, so the UPDATE serializes behind an
-      // admitted join; claiming first would run on a snapshot where that
-      // session is not committed yet and silently miss it. Do not reorder.
+      // Order is load-bearing: the session locks and this claim must stay AFTER
+      // the exam-status UPDATE above. joinActiveExam (lib/join-active-exam.ts)
+      // holds the exam row FOR SHARE through its INSERT, so the UPDATE
+      // serializes behind an admitted join; claiming first would run on a
+      // snapshot where that session is not committed yet and silently miss it.
+      // Do not reorder.
       //
       // The pending marker commits with the claim: if this process dies
       // before finalization finishes, the deadline sweeper picks the rows up.
@@ -58,7 +84,7 @@ export async function POST(request: NextRequest, { params }: Params) {
         UPDATE "ExamSession"
         SET "status" = 'AUTO_SUBMITTED',
             "submissionType" = 'TEACHER_FORCED',
-            "submittedAt" = ${now},
+            "submittedAt" = ${closedAt},
             "deadlineFinalizationPending" = true
         WHERE "examId" = ${id}
           AND "status"::text IN (${Prisma.join(ACTIVE_STATUSES)})

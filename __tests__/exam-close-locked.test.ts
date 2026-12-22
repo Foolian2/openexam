@@ -20,6 +20,15 @@ vi.mock("@/lib/finalize-session", () => ({
 
 const ID = "c000000000000000000000010"
 
+/** Raw queries of the close transaction: session locks, clock, claim. */
+function closeQueries(claimed: { id: string }[]) {
+  return vi
+    .fn()
+    .mockResolvedValueOnce([])
+    .mockResolvedValueOnce([{ closedAt: new Date("2026-10-08T12:00:00Z") }])
+    .mockResolvedValueOnce(claimed)
+}
+
 beforeEach(() => {
   vi.clearAllMocks()
   authMock.api.getSession.mockResolvedValue({
@@ -42,9 +51,10 @@ describe("POST /api/exams/[id]/close force-submits LOCKED sessions too", () => {
         .fn()
         .mockResolvedValue({ id: ID, status: "CLOSED" }),
     }
-    const claimSessions = vi
-      .fn()
-      .mockResolvedValue([{ id: "s-inprogress" }, { id: "s-locked" }])
+    const claimSessions = closeQueries([
+      { id: "s-inprogress" },
+      { id: "s-locked" },
+    ])
     prismaMock.$transaction.mockImplementation(async (fn) =>
       fn({
         exam: txExam,
@@ -63,8 +73,8 @@ describe("POST /api/exams/[id]/close force-submits LOCKED sessions too", () => {
 
     // The atomic UPDATE ... RETURNING claims both active and locked rows;
     // only returned rows are handed to finalization.
-    expect(claimSessions).toHaveBeenCalledOnce()
-    const claimQuery = claimSessions.mock.calls[0][0]
+    expect(claimSessions).toHaveBeenCalledTimes(3)
+    const claimQuery = claimSessions.mock.calls[2][0]
     expect(claimQuery.text).toContain('RETURNING "id"')
     expect(claimQuery.values).toEqual(
       expect.arrayContaining(["IN_PROGRESS", "LOCKED"])
@@ -76,7 +86,7 @@ describe("POST /api/exams/[id]/close force-submits LOCKED sessions too", () => {
 
   it("sets the durable retry marker in the claim and clears it only after finalization", async () => {
     const order: string[] = []
-    const claimSessions = vi.fn().mockResolvedValue([{ id: "s1" }])
+    const claimSessions = closeQueries([{ id: "s1" }])
     prismaMock.$transaction.mockImplementation(async (fn) =>
       fn({
         exam: {
@@ -103,7 +113,7 @@ describe("POST /api/exams/[id]/close force-submits LOCKED sessions too", () => {
     const res = await POST(req, { params: Promise.resolve({ id: ID }) })
     expect(res.status).toBe(200)
 
-    expect(claimSessions.mock.calls[0][0].text).toContain(
+    expect(claimSessions.mock.calls[2][0].text).toContain(
       '"deadlineFinalizationPending" = true'
     )
     expect(order).toEqual(["finalize", "clear"])
@@ -121,7 +131,7 @@ describe("POST /api/exams/[id]/close force-submits LOCKED sessions too", () => {
           findUniqueOrThrow: vi.fn().mockResolvedValue({ id: ID }),
         },
         auditLog: prismaMock.auditLog,
-        $queryRaw: vi.fn().mockResolvedValue([{ id: "s1" }]),
+        $queryRaw: closeQueries([{ id: "s1" }]),
       })
     )
     finalizeMock.finalizeSession.mockRejectedValue(new Error("crash"))
@@ -161,7 +171,7 @@ describe("POST /api/exams/[id]/close force-submits LOCKED sessions too", () => {
         auditLog: {
           createMany: vi.fn().mockRejectedValue(new Error("audit unavailable")),
         },
-        $queryRaw: vi.fn().mockResolvedValue([{ id: "s1" }]),
+        $queryRaw: closeQueries([{ id: "s1" }]),
       })
     )
     const { POST } = await import("@/app/api/exams/[id]/close/route")
