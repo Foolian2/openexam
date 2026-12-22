@@ -1,0 +1,49 @@
+name: Release
+
+# Publishes the GitHub release when a version tag is pushed:
+#   git tag v1.2.0 <merge commit> && git push origin v1.2.0
+# The notes are that version's CHANGELOG.md section.
+on:
+  push:
+    tags: ["v[0-9]+.[0-9]+.[0-9]+"]
+
+permissions: {}
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Publish GitHub release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # create the release
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          # Full history for the "is it on master" check.
+          fetch-depth: 0
+
+      - name: Check that the tagged commit is on master
+        run: |
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/master; then
+            echo "::error::$GITHUB_REF_NAME does not point to a commit on master"
+            exit 1
+          fi
+
+      - name: Build the notes from CHANGELOG.md
+        run: scripts/release-notes.sh "${GITHUB_REF_NAME#v}" > "$RUNNER_TEMP/notes.md"
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # `gh release create` by hand pushes the tag as well and lands here.
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            echo "::notice::Release $GITHUB_REF_NAME already exists; left as it is."
+            exit 0
+          fi
+          gh release create "$GITHUB_REF_NAME" --verify-tag \
+            --title "OpenExam ${GITHUB_REF_NAME#v}" --notes-file "$RUNNER_TEMP/notes.md"

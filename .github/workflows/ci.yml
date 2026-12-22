@@ -475,6 +475,7 @@ jobs:
           scripts/test-restore-postgres.sh
           scripts/lib/prometheus-config.sh scripts/test-prometheus-config.sh
           scripts/lib/failed-migrations.sh scripts/test-deploy.sh scripts/test-offsite.sh
+          scripts/release-notes.sh
 
       # ./openexam install local must run on macOS, whose /bin/bash is still
       # 3.2 — bash-4-only syntax (associative arrays, mapfile, ${v,,}) would
