@@ -3,10 +3,11 @@ import { requireStaff } from "@/lib/api-auth"
 import { prisma } from "@/lib/prisma"
 import { getClientIp } from "@/lib/client-ip"
 import { createAuditLog } from "@/lib/audit"
-import { generateAccessCode } from "@/lib/access-code"
+import { createExamWithAccessCode } from "@/lib/create-exam"
 import { Prisma } from "@/generated/prisma/client"
 import { SEB_FILE_UPLOAD_MESSAGE } from "@/lib/seb-question-policy"
 import { notFound, validationError } from "@/lib/api-response"
+import { toExamResponse } from "@/lib/exam-response"
 
 type Params = { params: Promise<{ id: string }> }
 
@@ -33,40 +34,23 @@ export async function POST(request: NextRequest, { params }: Params) {
     return validationError(SEB_FILE_UPLOAD_MESSAGE)
   }
 
-  let newExam = null
-  for (let attempt = 0; attempt < 5; attempt++) {
-    try {
-      newExam = await prisma.exam.create({
-        data: {
-          title: `${source.title} (Kopie)`,
-          description: source.description,
-          timeLimitMin: source.timeLimitMin,
-          shuffleQuestions: source.shuffleQuestions,
-          shuffleOptions: source.shuffleOptions,
-          showResults: source.showResults,
-          sebRequired: source.sebRequired,
-          waitingRoom: source.waitingRoom,
-          accessCode: generateAccessCode(),
-          creatorId: session.user.id,
-          folderId: source.folderId,
-        },
-      })
-      break
-    } catch (e) {
-      if (
-        e instanceof Prisma.PrismaClientKnownRequestError &&
-        e.code === "P2002" &&
-        attempt < 4
-      )
-        continue
-      throw e
-    }
-  }
+  const newExam = await createExamWithAccessCode({
+    title: `${source.title} (Kopie)`,
+    description: source.description,
+    timeLimitMin: source.timeLimitMin,
+    shuffleQuestions: source.shuffleQuestions,
+    shuffleOptions: source.shuffleOptions,
+    showResults: source.showResults,
+    sebRequired: source.sebRequired,
+    waitingRoom: source.waitingRoom,
+    creatorId: session.user.id,
+    folderId: source.folderId,
+  })
 
   if (sourceQuestions.length > 0) {
     await prisma.question.createMany({
       data: sourceQuestions.map((q) => ({
-        examId: newExam!.id,
+        examId: newExam.id,
         type: q.type,
         order: q.order,
         title: q.title,
@@ -80,12 +64,12 @@ export async function POST(request: NextRequest, { params }: Params) {
   await createAuditLog({
     action: "EXAM_DUPLICATED",
     entityType: "Exam",
-    entityId: newExam!.id,
-    examId: newExam!.id,
+    entityId: newExam.id,
+    examId: newExam.id,
     userId: session.user.id,
     metadata: { sourceExamId: id },
     ipAddress: getClientIp(request) ?? undefined,
   })
 
-  return NextResponse.json({ exam: newExam }, { status: 201 })
+  return NextResponse.json({ exam: toExamResponse(newExam) }, { status: 201 })
 }

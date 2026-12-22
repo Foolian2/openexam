@@ -19,6 +19,10 @@ import {
 } from "@dnd-kit/sortable"
 import { CSS } from "@dnd-kit/utilities"
 import { GripVertical } from "lucide-react"
+import {
+  ConfirmArrangementButton,
+  UnconfirmedHint,
+} from "@/components/questions/viewer/confirm-arrangement"
 import type {
   MatchingConfig,
   SanitizedMatchingConfig,
@@ -161,6 +165,11 @@ export function MatchingViewer({
     return clientShuffle ? shuffleArray(ids) : ids
   })
 
+  // Row i pairs left item i with the right item in position i.
+  const toAnswer = (order: string[]) => ({
+    matches: left.map((item, i) => ({ leftId: item.id, rightId: order[i] })),
+  })
+
   function handleDragEnd(event: DragEndEvent) {
     const { active, over } = event
     if (!over || active.id === over.id) return
@@ -170,12 +179,7 @@ export function MatchingViewer({
     const newOrder = arrayMove(rightOrder, oldIndex, newIndex)
     setRightOrder(newOrder)
 
-    onChange?.({
-      matches: left.map((item, i) => ({
-        leftId: item.id,
-        rightId: newOrder[i],
-      })),
-    })
+    onChange?.(toAnswer(newOrder))
   }
 
   const rightById = new Map(right.map((r) => [r.id, r]))
@@ -183,12 +187,16 @@ export function MatchingViewer({
     .map((id) => rightById.get(id))
     .filter((item): item is { id: string; text: string } => item !== undefined)
 
+  const unconfirmed =
+    !readOnly && onChange !== undefined && !answer?.matches.length
+
   return (
     <div className="space-y-2">
       {!readOnly && (
         <p className="text-xs text-muted-foreground">
           Ziehen (oder Pfeiltasten), um jeden rechten Begriff dem linken Begriff
           in derselben Zeile zuzuordnen.
+          {unconfirmed && <UnconfirmedHint noun="Zuordnung" />}
         </p>
       )}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -238,6 +246,12 @@ export function MatchingViewer({
           )}
         </div>
       </div>
+      {unconfirmed && (
+        <ConfirmArrangementButton
+          noun="Zuordnung"
+          onConfirm={() => onChange(toAnswer(rightItems.map((r) => r.id)))}
+        />
+      )}
     </div>
   )
 }

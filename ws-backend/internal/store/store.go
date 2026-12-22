@@ -180,10 +180,10 @@ type AnswerSaveState struct {
 	ReceivedWhileLocked bool
 }
 
-// GetAnswerSaveState takes locks in parent-Exam then ExamSession order, the
-// same order as close and lock transitions. A concurrent lifecycle update
-// therefore serializes with this check; the receive timestamp is also tested
-// against durable intervals so a delayed check sees completed lock cycles.
+// GetAnswerSaveState reads under a share lock on the ExamSession row. Close and
+// lock transitions lock that row before they read their time, so they
+// serialize with this check; the receive timestamp is also tested against
+// durable intervals so a delayed check sees completed lock cycles.
 func (s *Store) GetAnswerSaveState(ctx context.Context, examID, sessionID string, receivedAt time.Time) (*AnswerSaveState, error) {
 	var state *AnswerSaveState
 	err := s.WithAnswerSaveState(ctx, examID, sessionID, receivedAt, func(current *AnswerSaveState) error {
@@ -197,7 +197,14 @@ func (s *Store) GetAnswerSaveState(ctx context.Context, examID, sessionID string
 // A takeover's update must wait for a checked answer to reach Redis, and a
 // save arriving afterward sees the new claim before it can buffer anything.
 //
-// The settings, both locks and the read go to Postgres as one pgx batch
+// The Exam row is read, never locked. Postgres lets new share lockers join
+// past a waiting writer, so constantly overlapping saves would keep close and
+// the class-wide extend from ever getting that row. Close instead locks every
+// open session row before it reads its closing time: a save holding the share
+// lock here finishes first (and was received before that time), and one that
+// locks later sees the committed close.
+//
+// The settings, the lock and the read go to Postgres as one pgx batch
 // inside the transaction (BEGIN, batch, COMMIT: three round trips instead of
 // six), and the transaction commits with synchronous_commit off. It writes
 // nothing durable — FOR SHARE only stamps row locks, which do not outlive a
@@ -205,7 +212,7 @@ func (s *Store) GetAnswerSaveState(ctx context.Context, examID, sessionID string
 // capped the answer-ack rate under load (2026-10-13 benchmark: ~2.8k acks/s
 // plateau, ack latency dominated by this check). The transaction cannot be a
 // single batch end to end because the callback runs between the read and
-// COMMIT. Statement order and lock order are unchanged.
+// COMMIT.
 func (s *Store) WithAnswerSaveState(ctx context.Context, examID, sessionID string, receivedAt time.Time, use func(*AnswerSaveState) error) error {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
@@ -215,16 +222,15 @@ func (s *Store) WithAnswerSaveState(ctx context.Context, examID, sessionID strin
 
 	receivedAtValue := pgTimestamp(&receivedAt)
 	batch := &pgx.Batch{}
-	// The share locks below are held through the caller's Redis write. Bound
-	// the wait for them: behind a queued exclusive lock (a takeover claim, a
-	// teacher lock or close) every later save would otherwise queue too and
-	// pin a pool connection each. A timed-out save is refused and retried.
+	// The share lock below is held through the caller's Redis write. Bound
+	// the wait for it: behind an exclusive lock (a takeover claim, a teacher
+	// lock, extend or close) saves would otherwise queue and pin a pool
+	// connection each. A timed-out save is refused and retried.
 	batch.Queue(`SET LOCAL lock_timeout = '2s'`)
 	batch.Queue(`SET LOCAL synchronous_commit = off`)
 	// Row-lock waits can see newer row versions without refreshing a
-	// statement's snapshot of SessionLockInterval. Acquire both locks first,
+	// statement's snapshot of SessionLockInterval. Acquire the lock first,
 	// then read lifecycle and intervals in a new READ COMMITTED statement.
-	batch.Queue(`SELECT id FROM "Exam" WHERE id=$1 FOR SHARE`, examID)
 	batch.Queue(`SELECT id FROM "ExamSession" WHERE id=$1 AND "examId"=$2 FOR SHARE`, sessionID, examID)
 	batch.Queue(`
 		SELECT es.status, e.status, es."activeAuthSessionId", es."activeDeviceId",
@@ -268,13 +274,11 @@ func readAnswerSaveState(br pgx.BatchResults) (out *AnswerSaveState, err error) 
 		}
 	}
 	var lockedID string
-	for i := 0; i < 2; i++ { // Exam lock, ExamSession lock
-		if err := br.QueryRow().Scan(&lockedID); err != nil {
-			if errors.Is(err, pgx.ErrNoRows) {
-				return nil, ErrNotFound
-			}
-			return nil, err
+	if err := br.QueryRow().Scan(&lockedID); err != nil { // ExamSession lock
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, ErrNotFound
 		}
+		return nil, err
 	}
 	var state AnswerSaveState
 	if err := br.QueryRow().Scan(&state.SessionStatus, &state.ExamStatus,
@@ -503,12 +507,12 @@ func (s *Store) ListMonitorSessions(ctx context.Context, examID string) ([]Monit
 // directly (not buffered like answers) since the Room's rate limiting
 // already keeps volume low.
 // SaveIntegrityEventIfOwner persists an integrity event only while the given
-// login+tab still owns the session. It takes the same Exam/ExamSession share
-// locks as WithAnswerSaveState and holds them through the INSERT, so a
-// concurrent takeover claim (an exclusive row update) serializes with the
-// check: either the claim waits for the event, or the event sees the new
-// owner and is refused. It returns "SESSION_REPLACED" without writing when
-// ownership moved; "" on success.
+// login+tab still owns the session. It takes the same ExamSession share lock
+// as WithAnswerSaveState (and, for the same reason, none on the Exam) and
+// holds it through the INSERT, so a concurrent takeover claim (an exclusive
+// row update) serializes with the check: either the claim waits for the event,
+// or the event sees the new owner and is refused. It returns
+// "SESSION_REPLACED" without writing when ownership moved; "" on success.
 func (s *Store) SaveIntegrityEventIfOwner(ctx context.Context, examID, sessionID, kind, detail string, clientTime time.Time, authSessionID, deviceID string) (string, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
@@ -519,12 +523,6 @@ func (s *Store) SaveIntegrityEventIfOwner(ctx context.Context, examID, sessionID
 		return "", err
 	}
 	var lockedID string
-	if err := tx.QueryRow(ctx, `SELECT id FROM "Exam" WHERE id=$1 FOR SHARE`, examID).Scan(&lockedID); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return "", ErrNotFound
-		}
-		return "", err
-	}
 	if err := tx.QueryRow(ctx, `SELECT id FROM "ExamSession" WHERE id=$1 AND "examId"=$2 FOR SHARE`, sessionID, examID).Scan(&lockedID); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return "", ErrNotFound
@@ -581,7 +579,8 @@ type AnswerUpsert struct {
 //     can edit a submission after the fact. submittedAt is a Prisma
 //     TIMESTAMP(3) holding UTC, so $6 is a UTC wall-clock string truncated
 //     to the same millisecond precision. It compares the WS backend's clock
-//     with the web app's, which share a host in the compose deployment.
+//     with the web app's (submit) or Postgres' (close), which share a host in
+//     the compose deployment.
 //   - Ordering: a save only replaces a stored answer with a lower clientSeq,
 //     so an older value still sitting in Redis can't overwrite a newer one
 //     the REST fallback already wrote (and vice versa — the REST route uses

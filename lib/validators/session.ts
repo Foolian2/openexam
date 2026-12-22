@@ -11,6 +11,9 @@ export const joinExamSchema = z.object({
 export const submitSessionSchema = z.object({
   idempotencyKey: z.string().min(8).max(128),
   // Set by the exam runner when its timer reached 0:00 (see submitKind).
+  // Refused with DEADLINE_NOT_REACHED while the stored deadline is still more
+  // than TIMEOUT_SUBMIT_SKEW_MS away; that reply also carries the current
+  // `effectiveEndTime` and `serverNow` for the runner to adopt.
   reason: z.literal("timeout").optional(),
 })
 

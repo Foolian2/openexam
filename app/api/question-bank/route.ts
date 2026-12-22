@@ -11,9 +11,11 @@ import {
   buildQuestionBankOrderBy,
   buildQuestionBankWhere,
   fetchQuestionBankPage,
+  parseQuestionBankFilters,
   QUESTION_BANK_SORT_FIELDS,
 } from "@/lib/question-bank-query"
 import { validationError } from "@/lib/api-response"
+import { parsePage } from "@/lib/pagination"
 
 /** Lists the caller's question bank items, paginated and filterable by type/folder/title, sortable via a whitelisted sortBy/sortDir. */
 export async function GET(request: NextRequest) {
@@ -22,7 +24,9 @@ export async function GET(request: NextRequest) {
   const session = authed
 
   const params = request.nextUrl.searchParams
-  const page = Math.max(1, parseInt(params.get("page") ?? "1"))
+  const page = parsePage(params.get("page"))
+  const filters = parseQuestionBankFilters(params)
+  if (!filters) return validationError("Ungültiger Fragetyp")
   const limit = 25
 
   const sortBy = params.get("sortBy") ?? undefined
@@ -33,9 +37,7 @@ export async function GET(request: NextRequest) {
 
   const where = buildQuestionBankWhere({
     creatorId: session.user.id,
-    type: params.get("type") ?? undefined,
-    folderId: params.get("folderId") ?? undefined,
-    q: params.get("q") ?? undefined,
+    ...filters,
   })
   const { items, total } = await fetchQuestionBankPage(
     where,

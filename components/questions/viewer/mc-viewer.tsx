@@ -1,5 +1,6 @@
 "use client"
 
+import { useId } from "react"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Label } from "@/components/ui/label"
@@ -29,6 +30,8 @@ export function MCViewer({
   readOnly,
 }: MCViewerProps) {
   const selected = answer?.selectedOptionIds ?? []
+  // Option ids repeat across duplicated questions; DOM ids must not.
+  const idPrefix = useId()
 
   if (config.multiSelect) {
     return (
@@ -82,10 +85,10 @@ export function MCViewer({
     >
       {config.options.map((opt, i) => (
         <div key={opt.id} className="flex items-center gap-3">
-          <RadioGroupItem value={opt.id} id={`view-${opt.id}`} />
+          <RadioGroupItem value={opt.id} id={`${idPrefix}${opt.id}`} />
           <OptionLetter letter={String.fromCharCode(65 + i)} />
           <Label
-            htmlFor={`view-${opt.id}`}
+            htmlFor={`${idPrefix}${opt.id}`}
             className="cursor-pointer font-normal"
           >
             {opt.text}

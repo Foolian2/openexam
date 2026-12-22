@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import {
   createAnswerBuffer,
+  clearSessionAnswers,
   createLocalAnswerBuffer,
   type AnswerBufferStorage,
 } from "@/lib/answer-buffer"
@@ -44,6 +45,16 @@ function freeText(text: string) {
   return { type: "FREE_TEXT", text }
 }
 
+/** Edits in the order they are typed. */
+let lastSeq = 0
+const nextSeq = () => ++lastSeq
+
+/** An answer as it is kept in localStorage, with the place of its edit. */
+const stored = (content: object) => ({
+  ...content,
+  editSeq: expect.any(Number),
+})
+
 describe("createAnswerBuffer", () => {
   beforeEach(() => {
     vi.useFakeTimers()
@@ -58,11 +69,11 @@ describe("createAnswerBuffer", () => {
     const buffer = createAnswerBuffer({ sessionId: "s1", storage })
     const content = freeText("hello")
 
-    buffer.enqueue("q1", content)
+    buffer.enqueue("q1", content, nextSeq())
     expect(storage.getItem(STORAGE_KEY)).toBeNull()
 
     await vi.advanceTimersByTimeAsync(800)
-    expect(storage.read(STORAGE_KEY)).toEqual({ q1: content })
+    expect(storage.read(STORAGE_KEY)).toEqual({ q1: stored(content) })
 
     buffer.discardIfMatch("q1", content)
     expect(storage.getItem(STORAGE_KEY)).toBeNull()
@@ -72,14 +83,16 @@ describe("createAnswerBuffer", () => {
     const storage = new FakeStorage()
     const buffer = createAnswerBuffer({ sessionId: "s1", storage })
 
-    buffer.enqueue("q1", freeText("first"))
+    buffer.enqueue("q1", freeText("first"), nextSeq())
     await vi.advanceTimersByTimeAsync(400)
-    buffer.enqueue("q1", freeText("second"))
+    buffer.enqueue("q1", freeText("second"), nextSeq())
     await vi.advanceTimersByTimeAsync(400)
     expect(storage.getItem(STORAGE_KEY)).toBeNull()
 
     await vi.advanceTimersByTimeAsync(400)
-    expect(storage.read(STORAGE_KEY)).toEqual({ q1: freeText("second") })
+    expect(storage.read(STORAGE_KEY)).toEqual({
+      q1: stored(freeText("second")),
+    })
   })
 
   it("replays pending answers over the server copy and exposes them for re-attempt", async () => {
@@ -133,8 +146,8 @@ describe("createAnswerBuffer", () => {
       async (questionId: string) => results.get(questionId) ?? false
     )
 
-    buffer.enqueue("q1", c1)
-    buffer.enqueue("q2", c2)
+    buffer.enqueue("q1", c1, nextSeq())
+    buffer.enqueue("q2", c2, nextSeq())
     buffer.startRetryLoop(attempt)
 
     await vi.advanceTimersByTimeAsync(10_000)
@@ -164,7 +177,7 @@ describe("createAnswerBuffer", () => {
     })
     const attempt = vi.fn(async () => false)
 
-    buffer.enqueue("q1", freeText("one"))
+    buffer.enqueue("q1", freeText("one"), nextSeq())
     buffer.startRetryLoop(attempt)
 
     await vi.advanceTimersByTimeAsync(7_400)
@@ -187,7 +200,7 @@ describe("createAnswerBuffer", () => {
     let fail = true
     const attempt = vi.fn(async () => !fail)
 
-    buffer.enqueue("q1", freeText("one"))
+    buffer.enqueue("q1", freeText("one"), nextSeq())
     buffer.startRetryLoop(attempt)
 
     await vi.advanceTimersByTimeAsync(1_000)
@@ -199,7 +212,7 @@ describe("createAnswerBuffer", () => {
 
     fail = true
     const c2 = freeText("two")
-    buffer.enqueue("q2", c2)
+    buffer.enqueue("q2", c2, nextSeq())
     await vi.advanceTimersByTimeAsync(1_000)
     await vi.advanceTimersByTimeAsync(1_000)
     expect(attempt).toHaveBeenCalledTimes(4)
@@ -226,7 +239,7 @@ describe("createAnswerBuffer", () => {
       .mockImplementationOnce(() => new Promise<boolean>(() => {}))
       .mockResolvedValue(true)
 
-    buffer.enqueue("q1", freeText("one"))
+    buffer.enqueue("q1", freeText("one"), nextSeq())
     buffer.startRetryLoop(attempt)
 
     await vi.advanceTimersByTimeAsync(1_000)
@@ -249,8 +262,8 @@ describe("createAnswerBuffer", () => {
     const c2 = freeText("two")
     const attempt = vi.fn(async (questionId: string) => questionId !== "q2")
 
-    buffer.enqueue("q1", c1)
-    buffer.enqueue("q2", c2)
+    buffer.enqueue("q1", c1, nextSeq())
+    buffer.enqueue("q2", c2, nextSeq())
     const results = await buffer.flush(attempt)
 
     expect(results).toEqual([
@@ -266,9 +279,9 @@ describe("createAnswerBuffer", () => {
     const buffer = createAnswerBuffer({ sessionId: "s1", storage })
     const oldContent = freeText("old")
 
-    buffer.enqueue("q1", oldContent)
+    buffer.enqueue("q1", oldContent, nextSeq())
     const newer = freeText("newer")
-    buffer.enqueue("q1", newer)
+    buffer.enqueue("q1", newer, nextSeq())
 
     buffer.discardIfMatch("q1", oldContent)
     expect(buffer.get("q1")).toBe(newer)
@@ -284,7 +297,7 @@ describe("createAnswerBuffer", () => {
     })
     const content = freeText("one")
 
-    buffer.enqueue("q1", content)
+    buffer.enqueue("q1", content, nextSeq())
     await vi.advanceTimersByTimeAsync(800)
     expect(buffer.get("q1")).toBe(content)
 
@@ -322,9 +335,9 @@ describe("createAnswerBuffer", () => {
     const buffer = createAnswerBuffer({ sessionId: "s1", storage })
     const content = freeText("one")
 
-    buffer.enqueue("q1", content)
+    buffer.enqueue("q1", content, nextSeq())
     buffer.persistNow()
-    expect(storage.read(STORAGE_KEY)).toEqual({ q1: content })
+    expect(storage.read(STORAGE_KEY)).toEqual({ q1: stored(content) })
 
     buffer.clearAll()
     expect(storage.getItem(STORAGE_KEY)).toBeNull()
@@ -338,9 +351,11 @@ describe("createAnswerBuffer", () => {
       storage,
       keyPrefix: "custom:prefix",
     })
-    buffer.enqueue("q1", freeText("one"))
+    buffer.enqueue("q1", freeText("one"), nextSeq())
     buffer.persistNow()
-    expect(storage.read("custom:prefix:s1")).toEqual({ q1: freeText("one") })
+    expect(storage.read("custom:prefix:s1")).toEqual({
+      q1: stored(freeText("one")),
+    })
     expect(storage.getItem(STORAGE_KEY)).toBeNull()
   })
 })
@@ -362,7 +377,7 @@ describe("createLocalAnswerBuffer", () => {
   it("retains pending answers in memory when localStorage is absent", () => {
     delete (globalThis as { localStorage?: unknown }).localStorage
     const buffer = createLocalAnswerBuffer("s1")
-    buffer.enqueue("q1", freeText("pending"))
+    buffer.enqueue("q1", freeText("pending"), nextSeq())
     expect(buffer.entries()).toEqual([["q1", freeText("pending")]])
     buffer.persistNow()
     buffer.destroy()
@@ -376,7 +391,7 @@ describe("createLocalAnswerBuffer", () => {
       },
     })
     const buffer = createLocalAnswerBuffer("s1")
-    buffer.enqueue("q1", freeText("pending"))
+    buffer.enqueue("q1", freeText("pending"), nextSeq())
     expect(buffer.entries()).toEqual([["q1", freeText("pending")]])
     buffer.persistNow()
     buffer.destroy()
@@ -393,10 +408,10 @@ describe("createLocalAnswerBuffer", () => {
       },
     })
     const buffer = createLocalAnswerBuffer("s1")
-    buffer.enqueue("q1", freeText("one"))
+    buffer.enqueue("q1", freeText("one"), nextSeq())
     buffer.persistNow()
     expect(JSON.parse(store.get(STORAGE_KEY) ?? "null")).toEqual({
-      q1: freeText("one"),
+      q1: stored(freeText("one")),
     })
   })
 })
@@ -436,22 +451,26 @@ describe("tab-scoped records", () => {
     const storage = new EnumerableStorage()
     const a = bufferFor(storage, "tab-a")
     const b = bufferFor(storage, "tab-b")
-    a.enqueue("q1", text("from a"))
-    b.enqueue("q2", text("from b"))
+    a.enqueue("q1", text("from a"), nextSeq())
+    b.enqueue("q2", text("from b"), nextSeq())
     a.persistNow()
     b.persistNow()
-    expect(storage.read(`${STORAGE_KEY}:tab-a`)).toEqual({ q1: text("from a") })
-    expect(storage.read(`${STORAGE_KEY}:tab-b`)).toEqual({ q2: text("from b") })
+    expect(storage.read(`${STORAGE_KEY}:tab-a`)).toEqual({
+      q1: stored(text("from a")),
+    })
+    expect(storage.read(`${STORAGE_KEY}:tab-b`)).toEqual({
+      q2: stored(text("from b")),
+    })
   })
 
   it("adopts only the pre-takeover edits of a replaced tab, never its detached ones", () => {
     const storage = new EnumerableStorage()
     const replacedTab = bufferFor(storage, "tab-a")
-    replacedTab.enqueue("q1", text("pre-takeover"))
+    replacedTab.enqueue("q1", text("pre-takeover"), nextSeq())
     replacedTab.persistNow()
     replacedTab.markReplaced()
     // Edits after the takeover land under the detached key.
-    replacedTab.enqueue("q2", text("post-takeover"))
+    replacedTab.enqueue("q2", text("post-takeover"), nextSeq())
     replacedTab.persistNow()
 
     // The new owner adopts the pre-takeover record (unsaved answers are not
@@ -463,10 +482,10 @@ describe("tab-scoped records", () => {
   it("recovers all of a reclaimed tab's own edits on reload", () => {
     const storage = new EnumerableStorage()
     const replacedTab = bufferFor(storage, "tab-a")
-    replacedTab.enqueue("q1", text("pre-takeover"))
+    replacedTab.enqueue("q1", text("pre-takeover"), nextSeq())
     replacedTab.persistNow()
     replacedTab.markReplaced()
-    replacedTab.enqueue("q2", text("post-takeover"))
+    replacedTab.enqueue("q2", text("post-takeover"), nextSeq())
     replacedTab.persistNow()
 
     // Reclaim clears the marker, so the tab's own replay adopts its detached
@@ -477,6 +496,227 @@ describe("tab-scoped records", () => {
       q1: text("pre-takeover"),
       q2: text("post-takeover"),
     })
+  })
+
+  it("never replays a replaced tab's detached record over the owner's answers", async () => {
+    const storage = new EnumerableStorage()
+    const replacedTab = bufferFor(storage, "tab-a")
+    replacedTab.enqueue("q1", text("stale"), nextSeq())
+    replacedTab.persistNow()
+    replacedTab.markReplaced()
+
+    // The owner adopts, saves and then writes a newer answer.
+    const owner = bufferFor(storage, "tab-b")
+    owner.replay(() => {})
+    owner.enqueue("q1", text("newest"), nextSeq())
+    await owner.flush(async () => true)
+
+    // Closing the replaced tab persists its still-unsaved answer.
+    replacedTab.persistNow()
+    expect(replayed(storage, "tab-b")).toEqual({})
+    // ... on every later load too, not only the first.
+    expect(replayed(storage, "tab-b")).toEqual({})
+
+    // Only the tab's own reclaim lifts the marker.
+    const reclaimed = bufferFor(storage, "tab-a")
+    reclaimed.clearReplaced()
+    expect(storage.getItem(`${STORAGE_KEY}:tab-a:replaced`)).toBeNull()
+  })
+
+  it("prefers a reclaimed tab's detached edit over its older record", () => {
+    const storage = new EnumerableStorage()
+    const replacedTab = bufferFor(storage, "tab-a")
+    replacedTab.enqueue("q1", text("half"), nextSeq())
+    replacedTab.persistNow()
+    // Typed while the save that reports the takeover was still in flight.
+    replacedTab.enqueue("q1", text("half, then finished"), nextSeq())
+    replacedTab.markReplaced()
+    replacedTab.persistNow()
+
+    const reclaimed = bufferFor(storage, "tab-a")
+    reclaimed.clearReplaced()
+    expect(replayed(storage, "tab-a")).toEqual({
+      q1: text("half, then finished"),
+    })
+  })
+
+  it("never writes detached edits without the replaced marker", () => {
+    const storage = new EnumerableStorage()
+    const replacedTab = bufferFor(storage, "tab-a")
+    const setItem = vi.spyOn(storage, "setItem").mockImplementation(() => {
+      throw new Error("QuotaExceededError")
+    })
+    replacedTab.markReplaced()
+    setItem.mockRestore()
+
+    // Space was freed again before the tab closed.
+    replacedTab.enqueue("q1", text("stale"), nextSeq())
+    replacedTab.persistNow()
+    expect(replayed(storage, "tab-b")).toEqual({})
+  })
+
+  // A replaced tab "tab-a" with an unsaved edit in each of its two records.
+  function replacedWithBothRecords(storage: EnumerableStorage) {
+    const replacedTab = bufferFor(storage, "tab-a")
+    replacedTab.enqueue("q1", text("pre-takeover"), nextSeq())
+    replacedTab.persistNow()
+    replacedTab.markReplaced()
+    replacedTab.enqueue("q2", text("post-takeover"), nextSeq())
+    replacedTab.persistNow()
+    return replacedTab
+  }
+
+  it("discards this session's detached records and markers, keeping base records", () => {
+    const storage = new EnumerableStorage()
+    replacedWithBothRecords(storage)
+    storage.setItem("openexam:pending:s10:x:detached", "{}")
+    storage.setItem("openexam:pending:s10:x:replaced", "1")
+
+    bufferFor(storage, "tab-b").discardDetached()
+
+    expect(storage.getItem(`${STORAGE_KEY}:tab-a:detached`)).toBeNull()
+    expect(storage.getItem(`${STORAGE_KEY}:tab-a:replaced`)).toBeNull()
+    expect(storage.read(`${STORAGE_KEY}:tab-a`)).toEqual({
+      q1: stored(text("pre-takeover")),
+    })
+    expect(storage.getItem("openexam:pending:s10:x:detached")).not.toBeNull()
+    expect(storage.getItem("openexam:pending:s10:x:replaced")).not.toBeNull()
+  })
+
+  it("writes nothing when the old tab is closed only after the submission", () => {
+    const storage = new EnumerableStorage()
+    const replacedTab = replacedWithBothRecords(storage)
+    bufferFor(storage, "tab-b").clearAll()
+
+    replacedTab.persistNow()
+    expect([...storage.keys]).toEqual([])
+  })
+
+  it("keeps stored answers when the page goes away before they were loaded", () => {
+    const storage = new EnumerableStorage()
+    replacedWithBothRecords(storage)
+    const before = [...storage.keys].map((k) => [k, storage.getItem(k)])
+
+    // The claim or the load failed, or the page was reloaded meanwhile.
+    bufferFor(storage, "tab-a").persistNow()
+    const stillReplaced = bufferFor(storage, "tab-a")
+    stillReplaced.markReplaced()
+    stillReplaced.persistNow()
+
+    expect([...storage.keys].map((k) => [k, storage.getItem(k)])).toEqual(
+      before
+    )
+  })
+
+  it("drops a pending edit older than the answer the server holds", () => {
+    const storage = new EnumerableStorage()
+    const tab = bufferFor(storage, "tab-a")
+    tab.enqueue("older", text("a"), 100)
+    tab.enqueue("newer", text("b"), 300)
+    tab.enqueue("unsaved", text("c"), 100)
+    tab.persistNow()
+    // Written by a version that did not store the order yet.
+    const key = `${STORAGE_KEY}:tab-a`
+    storage.setItem(
+      key,
+      JSON.stringify({ ...(storage.read(key) as object), unordered: text("d") })
+    )
+
+    const reloaded = bufferFor(storage, "tab-a")
+    let pending: Array<[string, unknown]> = []
+    reloaded.replay(
+      (p) => (pending = p),
+      new Map([
+        ["older", 200],
+        ["newer", 200],
+        ["unordered", 200],
+      ])
+    )
+    // Exactly the content that was typed: the order is not part of it.
+    expect(Object.fromEntries(pending)).toEqual({
+      newer: text("b"),
+      unsaved: text("c"),
+      unordered: text("d"),
+    })
+    expect(
+      Object.keys(storage.read(`${STORAGE_KEY}:tab-a`) as object)
+    ).not.toContain("older")
+  })
+
+  it("prefers another tab's later edit over this tab's own older one", () => {
+    const storage = new EnumerableStorage()
+    const own = bufferFor(storage, "tab-a")
+    own.enqueue("q1", text("old"), 100)
+    own.enqueue("q2", text("own is newer"), 300)
+    own.persistNow()
+    const other = bufferFor(storage, "tab-b")
+    other.enqueue("q1", text("improved"), 200)
+    other.enqueue("q2", text("older"), 200)
+    other.persistNow()
+
+    expect(replayed(storage, "tab-a")).toEqual({
+      q1: text("improved"),
+      q2: text("own is newer"),
+    })
+  })
+
+  it("never lets a record without an order replace an ordered edit", () => {
+    const storage = new EnumerableStorage()
+    const other = bufferFor(storage, "tab-b")
+    other.enqueue("q1", text("ordered"), 100)
+    other.persistNow()
+    storage.setItem(
+      `${STORAGE_KEY}:tab-a`,
+      JSON.stringify({ q1: text("older version") })
+    )
+    expect(replayed(storage, "tab-a")).toEqual({ q1: text("ordered") })
+  })
+
+  it("knows the order of an adopted edit, until it is replaced or delivered", () => {
+    const storage = new EnumerableStorage()
+    const gone = bufferFor(storage, "tab-b")
+    gone.enqueue("q1", text("adopted"), 100)
+    gone.persistNow()
+
+    const tab = bufferFor(storage, "tab-a")
+    tab.replay(() => {})
+    const [[, adopted]] = tab.entries()
+    expect(tab.editSeqOf("q1", adopted)).toBe(100)
+    const newer = text("newer")
+    tab.enqueue("q1", newer, 200)
+    expect(tab.editSeqOf("q1", adopted)).toBeUndefined()
+    expect(tab.editSeqOf("q1", newer)).toBe(200)
+    tab.discardIfMatch("q1", newer)
+    expect(tab.editSeqOf("q1", newer)).toBeUndefined()
+  })
+
+  it("clearSessionAnswers removes only that session's records", () => {
+    const storage = new EnumerableStorage()
+    replacedWithBothRecords(storage)
+    storage.setItem("openexam:pending:s10:x", "{}")
+    vi.stubGlobal("localStorage", storage)
+    clearSessionAnswers("s1")
+    vi.unstubAllGlobals()
+    expect([...storage.keys]).toEqual(["openexam:pending:s10:x"])
+  })
+
+  it("leaves those records alone when this tab is itself replaced", () => {
+    const storage = new EnumerableStorage()
+    const replacedTab = replacedWithBothRecords(storage)
+    replacedTab.discardDetached()
+    expect(storage.getItem(`${STORAGE_KEY}:tab-a:detached`)).not.toBeNull()
+    expect(storage.getItem(`${STORAGE_KEY}:tab-a:replaced`)).not.toBeNull()
+  })
+
+  it("does not throw when storage fails during that cleanup", () => {
+    const storage = new EnumerableStorage()
+    replacedWithBothRecords(storage)
+    vi.spyOn(storage, "removeItem").mockImplementation(() => {
+      throw new Error("SecurityError")
+    })
+    expect(() => bufferFor(storage, "tab-b").discardDetached()).not.toThrow()
+    // The marker stays as long as its detached record may.
+    expect(storage.getItem(`${STORAGE_KEY}:tab-a:replaced`)).not.toBeNull()
   })
 
   it("adopts the record of a tab that is gone, own edits winning", () => {
@@ -500,6 +740,32 @@ describe("tab-scoped records", () => {
     })
   })
 
+  it("keeps an adopted record until its answers are stored under this tab", () => {
+    const storage = new EnumerableStorage()
+    const gone = bufferFor(storage, "gone")
+    gone.enqueue("q1", text("essay"), nextSeq())
+    gone.persistNow()
+
+    const setItem = vi.spyOn(storage, "setItem").mockImplementation(() => {
+      throw new Error("QuotaExceededError")
+    })
+    const buffer = bufferFor(storage, "new")
+    buffer.replay(() => {})
+    // Storage is full: the old record is the only copy that would survive a
+    // crash, so it must still be there.
+    expect(storage.read(`${STORAGE_KEY}:gone`)).toEqual({
+      q1: stored(text("essay")),
+    })
+
+    setItem.mockRestore()
+    buffer.persistNow()
+    expect(storage.read(`${STORAGE_KEY}:new`)).toEqual({
+      q1: stored(text("essay")),
+    })
+    // Gone once it is redundant, or a later load would replay stale answers.
+    expect(storage.read(`${STORAGE_KEY}:gone`)).toBeNull()
+  })
+
   it("adopts a record written before records were scoped by tab", () => {
     const storage = new EnumerableStorage()
     storage.setItem(STORAGE_KEY, JSON.stringify({ q1: text("legacy") }))
@@ -519,10 +785,10 @@ describe("tab-scoped records", () => {
       tabId: () => tabId,
     })
     tabId = "tab-minted"
-    buffer.enqueue("q1", text("edit"))
+    buffer.enqueue("q1", text("edit"), nextSeq())
     buffer.persistNow()
     expect(storage.read(`${STORAGE_KEY}:tab-minted`)).toEqual({
-      q1: text("edit"),
+      q1: stored(text("edit")),
     })
   })
 
@@ -549,7 +815,7 @@ describe("tab-scoped records", () => {
     storage.setItem("unrelated", "1")
 
     const buffer = bufferFor(storage, "tab-c")
-    buffer.enqueue("q4", text("own"))
+    buffer.enqueue("q4", text("own"), nextSeq())
     buffer.persistNow()
     buffer.clearAll()
 

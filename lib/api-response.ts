@@ -32,6 +32,7 @@ export type ApiErrorCode =
   | "EMAIL_TAKEN"
   | "CAPTCHA_INVALID"
   | "SESSION_REPLACED"
+  | "DEADLINE_NOT_REACHED"
 
 export function apiError(
   code: ApiErrorCode,
@@ -79,6 +80,36 @@ export function sessionReplaced(): NextResponse {
     "SESSION_REPLACED",
     "Diese Prüfung wurde auf einem anderen Gerät geöffnet.",
     409
+  )
+}
+
+/** What {@link deadlineNotReached} sends next to `error`, as the client reads it. */
+export interface DeadlineNotReachedPayload {
+  effectiveEndTime: string
+  serverNow: string
+}
+
+/**
+ * 409 — an automatic submit arrived before the stored deadline. Carries the
+ * server's deadline and clock, which the exam runner adopts to carry on.
+ */
+export function deadlineNotReached(
+  effectiveEndTime: Date,
+  serverNow: Date
+): NextResponse {
+  const payload: DeadlineNotReachedPayload = {
+    effectiveEndTime: effectiveEndTime.toISOString(),
+    serverNow: serverNow.toISOString(),
+  }
+  return NextResponse.json(
+    {
+      error: {
+        code: "DEADLINE_NOT_REACHED" satisfies ApiErrorCode,
+        message: "Die Prüfungszeit ist noch nicht abgelaufen.",
+      },
+      ...payload,
+    },
+    { status: 409 }
   )
 }
 

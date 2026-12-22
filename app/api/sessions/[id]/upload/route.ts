@@ -13,6 +13,7 @@ import {
 } from "@/lib/exam-device"
 import { publicRequestUrl } from "@/lib/seb-urls"
 import { buildFileKey, FILE_EXTENSION_RE } from "@/lib/answer-file-key"
+import { hasAllowedExtension, normalizeExtensions } from "@/lib/file-extensions"
 import { rateLimit } from "@/lib/rate-limit"
 import { redis } from "@/lib/redis"
 import {
@@ -153,9 +154,13 @@ export async function POST(request: NextRequest, { params }: Params) {
   // it to a plain lowercase-alphanumeric suffix. Without this a teacher config
   // allowing an extension containing "/" would let a filename inject extra path
   // segments into the key and escape the session prefix everything else checks.
-  if (!FILE_EXTENSION_RE.test(ext) || !config.allowedExtensions.includes(ext)) {
+  const allowed = normalizeExtensions(config.allowedExtensions)
+  if (
+    !FILE_EXTENSION_RE.test(ext) ||
+    !hasAllowedExtension(file.name, allowed)
+  ) {
     return validationError(
-      `Dateityp nicht erlaubt. Erlaubt: ${config.allowedExtensions.join(", ")}`
+      `Dateityp nicht erlaubt. Erlaubt: ${allowed.join(", ")}`
     )
   }
   const maxMB = effectiveMaxFileSizeMB(config)

@@ -5,7 +5,7 @@
  * DISTINCT action` query: cheaper, and the labels stay stable even if a
  * given action hasn't fired yet in this database.
  *
- * Non-exam-scoped actions (TEACHER_PROMOTE_*, USER_ROLE_CHANGED,
+ * Non-exam-scoped actions (TEACHER_PROMOTE_*, USER_CREATED, USER_ROLE_CHANGED,
  * PASSWORD_RESET_COMPLETED,
  * QUESTION_BANK_ITEM_*) are listed for completeness but never appear in the
  * teacher audit-log UI, which is scoped to exam-associated rows only (see
@@ -68,6 +68,7 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   TEACHER_REGISTER_SUCCESS: "Lehrkraft-Registrierung erfolgreich",
   AUTO_ARCHIVE_ENABLED: "Automatische Archivierung aktiviert",
   AUTO_ARCHIVE_DISABLED: "Automatische Archivierung deaktiviert",
+  USER_CREATED: "Konto erstellt",
   USER_ROLE_CHANGED: "Rolle geändert",
   PASSWORD_RESET_COMPLETED: "Passwort zurückgesetzt",
   PRIVACY_POLICY_ACCEPTED: "Datenschutzerklärung bestätigt",

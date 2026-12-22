@@ -3,13 +3,20 @@ import { requireStaff } from "@/lib/api-auth"
 import { prisma } from "@/lib/prisma"
 import {
   buildQuestionBankWhere,
-  QuestionBankFilters,
+  parseQuestionBankFilters,
 } from "@/lib/question-bank-query"
+import { validationError } from "@/lib/api-response"
+
+const LIMIT = 100
 
 /**
- * Paginated export of the caller's bank items honoring the same filters as
- * the list endpoint, but including `config` so the output round-trips through
+ * Export of the caller's bank items honoring the same filters as the list
+ * endpoint, but including `config` so the output round-trips through
  * POST /api/question-bank/import.
+ *
+ * Paged by id (`after`, the last id of the previous page), not by offset: an
+ * item edited, added or deleted while the pages are fetched would shift an
+ * offset, so others would be exported twice or not at all.
  */
 export async function GET(request: NextRequest) {
   const authed = await requireStaff(request)
@@ -17,34 +24,29 @@ export async function GET(request: NextRequest) {
   const session = authed
 
   const params = request.nextUrl.searchParams
-  const parsedPage = parseInt(params.get("page") ?? "1")
-  const page = Math.max(1, Number.isNaN(parsedPage) ? 1 : parsedPage)
-  const limit = 100
+  const filters = parseQuestionBankFilters(params)
+  if (!filters) return validationError("Ungültiger Fragetyp")
+  const after = params.get("after")
 
-  const where = buildQuestionBankWhere({
-    creatorId: session.user.id,
-    type: params.get("type") ?? undefined,
-    folderId: params.get("folderId") ?? undefined,
-    q: params.get("q") ?? undefined,
-  } satisfies QuestionBankFilters)
+  const items = await prisma.questionBankItem.findMany({
+    where: {
+      ...buildQuestionBankWhere({ creatorId: session.user.id, ...filters }),
+      ...(after ? { id: { gt: after } } : {}),
+    },
+    select: {
+      id: true,
+      type: true,
+      title: true,
+      points: true,
+      required: true,
+      config: true,
+    },
+    orderBy: { id: "asc" },
+    take: LIMIT,
+  })
 
-  const [items, total] = await Promise.all([
-    prisma.questionBankItem.findMany({
-      where,
-      select: {
-        id: true,
-        type: true,
-        title: true,
-        points: true,
-        required: true,
-        config: true,
-      },
-      orderBy: { updatedAt: "desc" },
-      skip: (page - 1) * limit,
-      take: limit,
-    }),
-    prisma.questionBankItem.count({ where }),
-  ])
-
-  return NextResponse.json({ items, total, page, limit })
+  return NextResponse.json({
+    items,
+    next: items.length === LIMIT ? items[LIMIT - 1].id : null,
+  })
 }

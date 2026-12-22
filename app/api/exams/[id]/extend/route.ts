@@ -11,6 +11,10 @@ import { logError } from "@/lib/logger"
 import { extendExamSessionsSchema } from "@/lib/validators/session"
 import { ACTIVE_STATUSES } from "@/lib/session-state"
 import {
+  CLASS_LOCK_TX_OPTIONS,
+  lockExamSessions,
+} from "@/lib/exam-session-locks"
+import {
   ApiError,
   conflict,
   notFound,
@@ -59,11 +63,15 @@ export async function POST(request: NextRequest, { params }: Params) {
       // session writes below, which would otherwise let this endpoint still
       // extend sessions after the exam is CLOSED.
       const [lockedExam] = await tx.$queryRaw<{ status: string }[]>(Prisma.sql`
-        SELECT "status" FROM "Exam" WHERE "id" = ${examId} FOR UPDATE
+        SELECT "status" FROM "Exam" WHERE "id" = ${examId} FOR NO KEY UPDATE
       `)
       if (!lockedExam || lockedExam.status !== "ACTIVE") {
         throw new ApiError(409, "CONFLICT", "Prüfung ist nicht aktiv")
       }
+
+      // The bulk UPDATE below locks in scan order and could deadlock with an
+      // answer flush in progress, so take the locks in the shared order first.
+      await lockExamSessions(tx, examId, ACTIVE_STATUSES)
 
       // Single set-based UPDATE instead of a per-session loop: the old loop
       // did three sequential round trips per candidate session inside one
@@ -85,7 +93,7 @@ export async function POST(request: NextRequest, { params }: Params) {
           AND "status"::text IN (${Prisma.join(ACTIVE_STATUSES)})
         RETURNING "id", "effectiveEndTime", "timeExtensionMin", "namApplied"
       `)
-    })
+    }, CLASS_LOCK_TX_OPTIONS)
   } catch (e) {
     if (e instanceof ApiError) {
       return e.toResponse()
