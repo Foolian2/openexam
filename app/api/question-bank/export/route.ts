@@ -3,8 +3,11 @@ import { requireStaff } from "@/lib/api-auth"
 import { prisma } from "@/lib/prisma"
 import {
   buildQuestionBankWhere,
+  isQuestionType,
   QuestionBankFilters,
 } from "@/lib/question-bank-query"
+import { validationError } from "@/lib/api-response"
+import { parsePage } from "@/lib/pagination"
 
 /**
  * Paginated export of the caller's bank items honoring the same filters as
@@ -17,13 +20,16 @@ export async function GET(request: NextRequest) {
   const session = authed
 
   const params = request.nextUrl.searchParams
-  const parsedPage = parseInt(params.get("page") ?? "1")
-  const page = Math.max(1, Number.isNaN(parsedPage) ? 1 : parsedPage)
+  const page = parsePage(params.get("page"))
+  const type = params.get("type") || undefined
+  if (type && !isQuestionType(type)) {
+    return validationError("Ungültiger Fragetyp")
+  }
   const limit = 100
 
   const where = buildQuestionBankWhere({
     creatorId: session.user.id,
-    type: params.get("type") ?? undefined,
+    type,
     folderId: params.get("folderId") ?? undefined,
     q: params.get("q") ?? undefined,
   } satisfies QuestionBankFilters)

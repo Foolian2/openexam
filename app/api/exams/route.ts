@@ -11,6 +11,8 @@ import { generateAccessCode } from "@/lib/access-code"
 import { Prisma } from "@/generated/prisma/client"
 import { buildExamListWhere, fetchExamListPage } from "@/lib/exam-list-query"
 import { validationError } from "@/lib/api-response"
+import { parsePage, parsePositiveInt } from "@/lib/pagination"
+import { toExamResponse } from "@/lib/exam-response"
 
 export async function GET(request: NextRequest) {
   const authed = await requireStaff(request)
@@ -18,11 +20,8 @@ export async function GET(request: NextRequest) {
   const session = authed
 
   const { searchParams } = new URL(request.url)
-  const page = Math.max(1, parseInt(searchParams.get("page") ?? "1"))
-  const limit = Math.min(
-    100,
-    Math.max(1, parseInt(searchParams.get("limit") ?? "20"))
-  )
+  const page = parsePage(searchParams.get("page"))
+  const limit = parsePositiveInt(searchParams.get("limit"), 20, 100)
   const statusParam = searchParams.get("status") ?? undefined
   if (statusParam && !examStatusSchema.safeParse(statusParam).success) {
     return validationError("Ungültiger Status")
@@ -86,5 +85,5 @@ export async function POST(request: NextRequest) {
     ipAddress: getClientIp(request) ?? undefined,
   })
 
-  return NextResponse.json({ exam }, { status: 201 })
+  return NextResponse.json({ exam: toExamResponse(exam!) }, { status: 201 })
 }

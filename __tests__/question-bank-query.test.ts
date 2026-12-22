@@ -23,6 +23,14 @@ describe("buildQuestionBankWhere", () => {
     expect(where.type).toBe("SHORT_ANSWER")
   })
 
+  it("ignores an unknown type instead of passing it to Prisma", () => {
+    const where = buildQuestionBankWhere({
+      creatorId: "teacher1",
+      type: "garbage",
+    })
+    expect(where).not.toHaveProperty("type")
+  })
+
   it("omits the type clause when not provided", () => {
     const where = buildQuestionBankWhere({ creatorId: "teacher1" })
     expect(where).not.toHaveProperty("type")

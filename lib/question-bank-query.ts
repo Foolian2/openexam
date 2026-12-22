@@ -1,5 +1,6 @@
 import { Prisma } from "@/generated/prisma/client"
 import { prisma } from "@/lib/prisma"
+import { QuestionType } from "@/generated/prisma/enums"
 
 export const QUESTION_BANK_SELECT = {
   id: true,
@@ -39,6 +40,10 @@ export type QuestionBankSortField = (typeof QUESTION_BANK_SORT_FIELDS)[number]
 
 export type QuestionBankSortDir = "asc" | "desc"
 
+export function isQuestionType(value: string): value is QuestionType {
+  return Object.hasOwn(QuestionType, value)
+}
+
 export interface QuestionBankFilters {
   creatorId: string
   type?: string
@@ -57,7 +62,7 @@ export function buildQuestionBankWhere({
   const search = q?.trim()
   return {
     creatorId,
-    ...(type ? { type: type as never } : {}),
+    ...(type && isQuestionType(type) ? { type } : {}),
     ...(folderId ? { folderId } : {}),
     ...(search
       ? { title: { contains: search, mode: "insensitive" as const } }

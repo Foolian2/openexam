@@ -6,6 +6,7 @@ import { getClientIp } from "@/lib/client-ip"
 import { finalizeSession } from "@/lib/finalize-session"
 import { ACTIVE_STATUSES } from "@/lib/session-state"
 import { ApiError, notFound } from "@/lib/api-response"
+import { toExamResponse } from "@/lib/exam-response"
 
 type Params = { params: Promise<{ id: string }> }
 
@@ -130,7 +131,7 @@ export async function POST(request: NextRequest, { params }: Params) {
   }
 
   return NextResponse.json({
-    exam: updatedExam,
+    exam: toExamResponse(updatedExam),
     forcedSubmissions: forcedSessionIds.length,
   })
 }

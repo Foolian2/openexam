@@ -7,6 +7,7 @@ import { generateAccessCode } from "@/lib/access-code"
 import { Prisma } from "@/generated/prisma/client"
 import { SEB_FILE_UPLOAD_MESSAGE } from "@/lib/seb-question-policy"
 import { notFound, validationError } from "@/lib/api-response"
+import { toExamResponse } from "@/lib/exam-response"
 
 type Params = { params: Promise<{ id: string }> }
 
@@ -87,5 +88,5 @@ export async function POST(request: NextRequest, { params }: Params) {
     ipAddress: getClientIp(request) ?? undefined,
   })
 
-  return NextResponse.json({ exam: newExam }, { status: 201 })
+  return NextResponse.json({ exam: toExamResponse(newExam!) }, { status: 201 })
 }
