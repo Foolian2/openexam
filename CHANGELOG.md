@@ -22,8 +22,8 @@ All notable changes to OpenExam are documented here. The format follows
 ### Security
 
 - Update dependencies with known vulnerabilities (vite, plist, mysql2, dompurify,
-  minimatch) and build ws-backend with Go 1.27.5 (net/http HTTP/2,
-  GO-2026-7052). Also updates Next.js to 16.5, better-auth to 1.7.31 and the
+  minimatch) and build ws-backend with Go 1.27.5 (excessive CPU use on many HTTP
+  trailers, GO-2026-7052). Also updates Next.js to 16.5, better-auth to 1.7.31 and the
   other minor and patch releases. Generated `.seb` files are unchanged.
 
 ## [1.0.1] - 2026-12-03

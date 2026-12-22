@@ -1,7 +1,7 @@
 # Base images pinned by digest (linux/amd64) so a re-pointed tag can never be
 # pulled silently; bump deliberately and re-verify.
 
-# golang:1.27.5-alpine → go1.27.5 (net/http HTTP/2 fix, GO-2026-7052; 1.27.4
+# golang:1.27.5-alpine → go1.27.5 (net/http trailer CPU use, GO-2026-7052; 1.27.4
 # fixed the net/http HTTP/1 server crash, CVE-2026-97033). 1.27.2, 2026-10-08,
 # was the first 1.27 release with the crypto/tls, net/http and net/textproto
 # fixes GO-2026-6603 to GO-2026-6617.)

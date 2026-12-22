@@ -26,11 +26,11 @@ overrides:
   # next pulls sharp in for image optimization; the floor tracks the
   # release that vendors the fixed libheif (GHSA-rgj7-g3m4-5g8c) and
   # librsvg (GHSA-wq5f-xc86-pv6w).
-  sharp: ^0.35.5
+  sharp: ^0.35.6
   undici: ^7.29.0
   'brace-expansion@>=4.0.0 <5.0.11': ^5.0.11
   '@babel/core': ^7.29.6
-  postcss: ^8.5.10
+  postcss: ^8.5.35
   # Pulled in by postcss, vite and prisma's config loader (magicast); all
   # still allow 1.2.1, which hangs on crafted section offsets (GHSA-68fv-2mgg-jv7q).
   source-map-js: ^1.2.2
