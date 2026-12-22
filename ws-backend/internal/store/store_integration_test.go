@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -757,4 +758,45 @@ func TestMonitorCountsSeparatePageFocusLoss(t *testing.T) {
 		t.Fatalf("save TAB_HIDDEN: code=%q err=%v", code, err)
 	}
 	assertCounts(1, 1)
+}
+
+// Uses the real rejection from Postgres, which the fake writer in
+// buffer_test.go only imitates.
+func TestFlusher_NULAnswerDoesNotBlockOtherSessions(t *testing.T) {
+	ctx, setup, _, _ := testPostgres(t)
+	var schema string
+	if err := setup.QueryRow(ctx, `SELECT current_schema()`).Scan(&schema); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := setup.Exec(ctx, `ALTER TABLE "ExamSession" ADD COLUMN "lastSeenAt" timestamp(3); INSERT INTO "ExamSession" (id) VALUES ('s2')`); err != nil {
+		t.Fatal(err)
+	}
+	config, err := pgxpool.ParseConfig(os.Getenv("TEST_DATABASE_URL"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	config.ConnConfig.RuntimeParams["search_path"] = schema
+	pool, err := pgxpool.NewWithConfig(ctx, config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+
+	rdb := newTestRedis(t)
+	buf := NewBuffer(rdb)
+	for session, content := range map[string]string{"s": `{"text":"a\u0000b"}`, "s2": `{"text":"fine"}`} {
+		if err := buf.SaveAnswer(ctx, "e", session, "q", json.RawMessage(content), AnswerMeta{ReceivedAt: time.Now()}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := NewFlusher(rdb, New(pool), time.Hour, nil).FlushExamNow(ctx, "e"); err != nil {
+		t.Fatalf("flush: %v", err)
+	}
+	var stored []string
+	if err := pool.QueryRow(ctx, `SELECT array_agg("sessionId") FROM "Answer"`).Scan(&stored); err != nil {
+		t.Fatal(err)
+	}
+	if len(stored) != 1 || stored[0] != "s2" {
+		t.Fatalf("stored answers of %v, want only s2", stored)
+	}
 }

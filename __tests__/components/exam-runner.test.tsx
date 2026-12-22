@@ -369,3 +369,16 @@ it("cancels a scheduled submission retry on unmount", async () => {
   })
   expect(m.api).toHaveBeenCalledTimes(1)
 })
+
+it("strips characters the database cannot store before saving", async () => {
+  await setup()
+  typeAnswer("a\u0000b \ud83d\ude00")
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(1000)
+  })
+  expect(m.sendAnswer).toHaveBeenCalledWith(
+    "q",
+    { type: "FREE_TEXT", text: "ab \ud83d\ude00" },
+    expect.any(Number)
+  )
+})

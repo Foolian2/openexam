@@ -3,7 +3,10 @@ package hub
 import (
 	"encoding/json"
 	"regexp"
+	"strconv"
 	"strings"
+	"unicode/utf16"
+	"unicode/utf8"
 )
 
 // fileNameRe matches the random per-upload filename minted by
@@ -34,7 +37,7 @@ func validAnswerContent(raw json.RawMessage, expectedType, sessionID, questionID
 		return false
 	}
 	var value map[string]json.RawMessage
-	if json.Unmarshal(raw, &value) != nil {
+	if json.Unmarshal(raw, &value) != nil || !storableJSON(raw) {
 		return false
 	}
 	typeName, ok := stringField(value, "type", 32)
@@ -69,6 +72,52 @@ func validAnswerContent(raw json.RawMessage, expectedType, sessionID, questionID
 	default:
 		return false
 	}
+}
+
+// storableJSON reports whether Postgres can store raw as jsonb. NUL escapes,
+// unpaired surrogate escapes and invalid UTF-8 all pass json.Unmarshal (which
+// quietly replaces the last two) but make the INSERT fail. It checks the raw
+// bytes because those are what gets persisted, extra object keys included.
+// raw must already be valid JSON. Mirrors lib/storable-text.ts.
+func storableJSON(raw []byte) bool {
+	if !utf8.Valid(raw) {
+		return false
+	}
+	for i := 0; i < len(raw); i++ {
+		if raw[i] != '\\' {
+			continue
+		}
+		i++ // the escaped character, so an escaped backslash is skipped whole
+		if raw[i] != 'u' {
+			continue
+		}
+		r := hexEscape(raw[i+1:])
+		i += 4
+		switch {
+		case r == 0:
+			return false
+		case utf16.IsSurrogate(r):
+			next := raw[i+1:]
+			if len(next) < 6 || next[0] != '\\' || next[1] != 'u' ||
+				utf16.DecodeRune(r, hexEscape(next[2:])) == utf8.RuneError {
+				return false
+			}
+			i += 6
+		}
+	}
+	return true
+}
+
+// hexEscape decodes the four hex digits after a \u escape.
+func hexEscape(digits []byte) rune {
+	if len(digits) < 4 {
+		return 0
+	}
+	v, err := strconv.ParseUint(string(digits[:4]), 16, 16)
+	if err != nil {
+		return 0
+	}
+	return rune(v)
 }
 
 // stringField decodes into a *string, not string, because encoding/json

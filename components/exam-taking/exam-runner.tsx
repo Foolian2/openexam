@@ -79,6 +79,7 @@ import {
 } from "@/lib/answer-buffer"
 import { createClientSeq } from "@/lib/answer-seq"
 import { isAnswerEmpty } from "@/lib/answer-state"
+import { stripUnstorableText } from "@/lib/storable-text"
 import { readLocal, writeLocal } from "@/lib/safe-storage"
 import { SUBMIT_KEY_PREFIX } from "@/lib/storage-keys"
 import { prefersReducedMotion } from "@/lib/utils"
@@ -415,8 +416,10 @@ export function ExamRunner({
       // the same seq so a retry of this save can't outrank a newer edit.
       const clientSeq = saveSeq.next()
       setSaveStates((s) => ({ ...s, [questionId]: "saving" }))
+      // Only the copy that is sent: the buffer matches entries by identity.
+      const storable = stripUnstorableText(content)
 
-      if (await sendAnswer(questionId, content, clientSeq)) {
+      if (await sendAnswer(questionId, storable, clientSeq)) {
         setSaveStates((s) => ({ ...s, [questionId]: "saved" }))
         // discardIfMatch protects against a newer edit that landed while this
         // save was in flight — only clears the entry if it still matches.
@@ -426,7 +429,7 @@ export function ExamRunner({
 
       const result = await apiMutate(`/api/sessions/${sessionId}/answers`, {
         method: "PUT",
-        body: { questionId, content, clientSeq },
+        body: { questionId, content: storable, clientSeq },
         fetcher: sebFetch,
         // Never surfaced: this path reports through saveStates, not a toast.
         fallbackError: "save failed",
