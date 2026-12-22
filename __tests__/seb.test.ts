@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto"
 import { gunzipSync } from "node:zlib"
-import plist from "plist"
+import { parse as parsePlist } from "plist"
 import stringFixtures from "@/testdata/seb-config-key-strings.json"
 import { describe, expect, it } from "vitest"
 import { computeConfigKey, configKeyTokenForUrl } from "@/lib/seb-key"
@@ -236,7 +236,7 @@ describe("generateSebConfig .seb file format", () => {
     const innerGzipped = outerDecompressed.subarray(4)
     const xml = gunzipSync(innerGzipped).toString("utf8")
 
-    const parsed = plist.parse(xml) as Record<string, unknown>
+    const parsed = parsePlist(xml) as Record<string, unknown>
     expect(parsed.startURL).toBe("https://exam.school.ch/exam/exam1/take")
   })
 
