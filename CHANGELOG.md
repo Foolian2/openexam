@@ -173,7 +173,9 @@ release.
 - New entries go under **[Unreleased]** above, grouped by `Added` / `Changed` / `Fixed` /
   `Removed` / `Security` (per Keep a Changelog).
 - On release, rename that section to `## [X.Y.Z] - YYYY-MM-DD`, add a fresh empty
-  `## [Unreleased]`, bump `package.json`, and tag the merge commit.
+  `## [Unreleased]`, update the links at the end of this file, bump `package.json`, and push a
+  `vX.Y.Z` tag on the merge commit. `.github/workflows/release.yml` then publishes the GitHub
+  release with that section as its notes (preview: `scripts/release-notes.sh X.Y.Z`).
 - MAJOR: breaking operator-facing changes — a removed or renamed env var, or a
   migration that drops or renames something an older release reads (so
   `scripts/rollback.sh` can no longer go back without a restore).
