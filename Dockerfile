@@ -35,7 +35,7 @@ FROM node:26-alpine@sha256:0b8e30cad39525bc7475b098af04fae90f37a981945a51bc12928
 # silently drift every OS package away from the pinned digest, which is the
 # reproducibility the digest pin exists to provide.
 RUN apk upgrade --no-cache libcrypto3 libssl3 busybox busybox-binsh ssl_client
-RUN npm install -g pnpm@12.3.4
+RUN npm install -g pnpm@12.30.1
 
 FROM base AS deps
 WORKDIR /app
