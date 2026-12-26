@@ -6,6 +6,8 @@ All notable changes to OpenExam are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.1.1] - 2026-12-26
+
 ### Security
 
 - Update pnpm from 12.3.4 to 12.30.1 (GHSA-jg5c-8mvg-5wph), `domutils` to 4.1.2
@@ -196,7 +198,8 @@ release.
 - Entries should describe user/operator-visible impact, not restate the commit message —
   "Added X so Y is now possible," not "refactored X."
 
-[Unreleased]: https://github.com/Foolian2/openexam/compare/v1.1.0...HEAD
+[Unreleased]: https://github.com/Foolian2/openexam/compare/v1.1.1...HEAD
+[1.1.1]: https://github.com/Foolian2/openexam/compare/v1.1.0...v1.1.1
 [1.1.0]: https://github.com/Foolian2/openexam/compare/v1.0.1...v1.1.0
 [1.0.1]: https://github.com/Foolian2/openexam/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/Foolian2/openexam/releases/tag/v1.0.0
