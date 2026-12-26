@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/alicebob/miniredis/v2"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/redis/go-redis/v9"
 )
 
@@ -669,5 +671,77 @@ func TestFlusher_AbandonedLockLapsesAndSuccessorFlushes(t *testing.T) {
 	}
 	if held, _ := rdb.Exists(ctx, flushLockKey("audit-exam")).Result(); held != 0 {
 		t.Fatal("flush lock still held after the successor flush returned")
+	}
+}
+
+// rejectingWriter behaves like Postgres with a value it cannot store: any
+// batch containing "poison" fails as a whole with a data exception, and
+// nothing from that batch is written.
+type rejectingWriter struct {
+	fakeWriter
+	code string
+}
+
+func (w *rejectingWriter) FlushAnswers(ctx context.Context, answers []AnswerUpsert) error {
+	for _, a := range answers {
+		if strings.Contains(string(a.Content), "poison") {
+			return &pgconn.PgError{Code: w.code, Message: "rejected"}
+		}
+	}
+	return w.fakeWriter.FlushAnswers(ctx, answers)
+}
+
+func TestFlusher_UnstorableAnswerDoesNotBlockTheExam(t *testing.T) {
+	ctx := context.Background()
+	rdb := newTestRedis(t)
+	buf := NewBuffer(rdb)
+	w := &rejectingWriter{code: "22P05"}
+	for _, s := range []string{"s1", "s2", "s3", "s4", "s5"} {
+		content := `{"text":"fine"}`
+		if s == "s3" {
+			content = `{"text":"poison"}`
+		}
+		if err := buf.SaveAnswer(ctx, "e", s, "q", json.RawMessage(content), AnswerMeta{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if err := NewFlusher(rdb, w, time.Hour, nil).FlushExamNow(ctx, "e"); err != nil {
+		t.Fatalf("flush: %v", err)
+	}
+
+	got := map[string]int{}
+	for _, u := range w.upserts {
+		got[u.SessionID]++
+	}
+	for _, s := range []string{"s1", "s2", "s4", "s5"} {
+		if got[s] != 1 {
+			t.Errorf("session %s written %d times, want 1", s, got[s])
+		}
+	}
+	if got["s3"] != 0 {
+		t.Error("the unstorable answer was reported as written")
+	}
+	if n := rdb.HLen(ctx, answersHashKey("e")).Val(); n != 0 {
+		t.Errorf("%d entries left in the buffer, want 0: they would fail every later flush", n)
+	}
+}
+
+// An outage says nothing about a single answer, so nothing may be dropped.
+func TestFlusher_OutageIsNotTreatedAsUnstorable(t *testing.T) {
+	ctx := context.Background()
+	rdb := newTestRedis(t)
+	buf := NewBuffer(rdb)
+	w := &rejectingWriter{code: "57P01"} // admin_shutdown
+	for s, c := range map[string]string{"s1": `{"text":"fine"}`, "s2": `{"text":"poison"}`} {
+		if err := buf.SaveAnswer(ctx, "e", s, "q", json.RawMessage(c), AnswerMeta{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := NewFlusher(rdb, w, time.Hour, nil).FlushExamNow(ctx, "e"); err == nil {
+		t.Fatal("want the outage reported")
+	}
+	if n := rdb.HLen(ctx, answersHashKey("e")).Val(); n != 2 {
+		t.Fatalf("%d entries left, want both kept for retry", n)
 	}
 }

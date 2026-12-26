@@ -4,7 +4,7 @@
 # point-in-time recovery — see DEPLOYMENT.md's "Point-in-time recovery" and
 # scripts/pitr-restore.sh. Installed by scripts/setup-monitoring.sh as its
 # own cron line, independent of scripts/install-cron.sh's pg_dump line:
-#   0 4 * * * /opt/openexam/scripts/pitr-backup.sh >> /var/log/openexam-pitr-backup.log 2>&1
+#   0 4 * * * /opt/openexam/scripts/pitr-backup.sh >> /opt/openexam/logs/openexam-pitr-backup.log 2>&1
 #
 # Enabled only when WALG_STORAGE_BACKEND=sftp is configured.
 set -euo pipefail

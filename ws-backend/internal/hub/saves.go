@@ -38,7 +38,7 @@ const saveLaneDepth = 32
 
 // saveIOTimeout caps the Redis buffer write in a lane, like asyncJobTimeout
 // caps background jobs: a wedged dependency must not park the lane forever.
-// The write runs while the session's share locks are held, so a slow Redis
+// The write runs while the session's share lock is held, so a slow Redis
 // also delays takeover claims and teacher locks; keep it short.
 const saveIOTimeout = 3 * time.Second
 

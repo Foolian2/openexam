@@ -229,6 +229,63 @@
       "questionId": "q1",
       "schemaValid": false,
       "ownershipValid": true
+    },
+    {
+      "name": "NUL character in text",
+      "type": "SHORT_ANSWER",
+      "content": { "type": "SHORT_ANSWER", "text": "a\u0000b" },
+      "sessionId": "sess1",
+      "questionId": "q1",
+      "schemaValid": false,
+      "ownershipValid": true
+    },
+    {
+      "name": "NUL character in a blank",
+      "type": "FILL_IN_THE_BLANK",
+      "content": {
+        "type": "FILL_IN_THE_BLANK",
+        "blanks": [{ "id": "1", "value": "\u0000" }]
+      },
+      "sessionId": "sess1",
+      "questionId": "q1",
+      "schemaValid": false,
+      "ownershipValid": true
+    },
+    {
+      "name": "lone high surrogate",
+      "type": "FREE_TEXT",
+      "content": { "type": "FREE_TEXT", "text": "a\ud83d" },
+      "sessionId": "sess1",
+      "questionId": "q1",
+      "schemaValid": false,
+      "ownershipValid": true
+    },
+    {
+      "name": "lone low surrogate",
+      "type": "FREE_TEXT",
+      "content": { "type": "FREE_TEXT", "text": "\ude00a" },
+      "sessionId": "sess1",
+      "questionId": "q1",
+      "schemaValid": false,
+      "ownershipValid": true
+    },
+    {
+      "name": "escaped surrogate pair",
+      "type": "FREE_TEXT",
+      "content": { "type": "FREE_TEXT", "text": "\ud83d\ude00" },
+      "sessionId": "sess1",
+      "questionId": "q1",
+      "schemaValid": true,
+      "ownershipValid": true
+    },
+    {
+      "name": "literal backslash-u0000 text",
+      "type": "FREE_TEXT",
+      "content": { "type": "FREE_TEXT", "text": "\\u0000 \\ud83d" },
+      "sessionId": "sess1",
+      "questionId": "q1",
+      "schemaValid": true,
+      "ownershipValid": true
     }
   ]
 }

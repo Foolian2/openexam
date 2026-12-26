@@ -77,6 +77,7 @@ interface ExamEditorProps {
     scheduledStart: string | null
     scheduledEnd: string | null
     status: ExamStatus
+    statusBeforeArchive?: ExamStatus | null
     accessCode: string
   }
   initialQuestions?: Question[]
@@ -467,6 +468,7 @@ export function ExamEditor({
                         examId={exam.id}
                         initialShowResults={exam.showResults}
                         examStatus={exam.status}
+                        statusBeforeArchive={exam.statusBeforeArchive}
                         onChange={(showResults) =>
                           setExam((prev) =>
                             prev ? { ...prev, showResults } : prev

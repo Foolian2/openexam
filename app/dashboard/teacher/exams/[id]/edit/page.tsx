@@ -3,6 +3,7 @@ import { notFound, redirect } from "next/navigation"
 import { headers } from "next/headers"
 import { auth } from "@/lib/auth"
 import { prisma } from "@/lib/prisma"
+import { toExamResponse } from "@/lib/exam-response"
 import { asTypedQuestion } from "@/lib/types/questions"
 import { ExamEditor } from "@/components/exams/exam-editor"
 import { SidebarTrigger } from "@/components/ui/sidebar"
@@ -59,9 +60,10 @@ export default async function EditExamPage({ params }: Props) {
       </div>
 
       <ExamEditor
+        // Everything passed here is serialized into the page, so the SEB
+        // secrets must not be.
         exam={{
-          ...exam,
-          description: exam.description,
+          ...toExamResponse(exam),
           scheduledStart: exam.scheduledStart?.toISOString() ?? null,
           scheduledEnd: exam.scheduledEnd?.toISOString() ?? null,
         }}

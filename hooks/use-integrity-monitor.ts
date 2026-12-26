@@ -3,6 +3,7 @@
 import { useEffect, useRef } from "react"
 import type { IntegrityEventKind } from "@/generated/prisma/client"
 import { createBlurWatch } from "@/lib/blur-watch"
+import { isInMonacoEditor } from "@/lib/monaco"
 
 // Re-exported so importers keep working unchanged; the single source of
 // truth is the IntegrityEventKind DB enum (prisma/schema.prisma), pinned to
@@ -70,13 +71,15 @@ export function useIntegrityMonitor({
     // Clipboard use inside the student's own answer fields is legitimate
     // editing (moving a sentence around in a long free-text answer), so it
     // is neither blocked nor reported; only clipboard activity against the
-    // exam content itself is.
+    // exam content itself is. In an exam, Monaco only ever holds the student's
+    // code answer; read-only code is rendered as a plain <pre>.
     function isAnswerField(target: EventTarget | null) {
       if (!(target instanceof HTMLElement)) return false
       return (
         target.isContentEditable ||
         target instanceof HTMLInputElement ||
-        target instanceof HTMLTextAreaElement
+        target instanceof HTMLTextAreaElement ||
+        isInMonacoEditor(target)
       )
     }
 

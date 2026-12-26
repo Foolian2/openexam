@@ -19,6 +19,36 @@ vi.mock("@/lib/finalize-session", () => ({
 }))
 
 const examId = "c000000000000000000000010"
+const closedAt = new Date("2026-10-08T12:00:00.123Z")
+
+/** The close transaction; `claimed` are the sessions its guarded claim won. */
+function closeTransaction(claimed: { id: string }[]) {
+  const exam = { id: examId, status: "CLOSED", closedAt }
+  prismaMock.$transaction.mockImplementation(async (callback) =>
+    callback({
+      exam: {
+        updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+        update: vi.fn().mockResolvedValue(exam),
+      },
+      auditLog: prismaMock.auditLog,
+      $queryRaw: vi.fn(async ({ text }: { text: string }) => {
+        if (text.includes("clock_timestamp")) return [{ now: closedAt }]
+        return text.includes("AUTO_SUBMITTED") ? claimed : []
+      }),
+    })
+  )
+}
+
+async function close() {
+  const { POST } = await import("@/app/api/exams/[id]/close/route")
+  return POST(
+    new NextRequest(`http://localhost/api/exams/${examId}/close`, {
+      method: "POST",
+      headers: { origin: "http://localhost:3000" },
+    }),
+    { params: Promise.resolve({ id: examId }) }
+  )
+}
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -31,40 +61,13 @@ beforeEach(() => {
   finalizeMock.finalizeSession.mockResolvedValue(undefined)
 })
 
+// The locking and the claim's guard run against Postgres in
+// exam-lifecycle-sql.test.ts; this covers what the route does with the result.
 describe("POST /api/exams/[id]/close submission race", () => {
-  it("finalizes only sessions returned by the guarded AUTO_SUBMITTED update", async () => {
-    const updateMany = vi.fn().mockResolvedValue({ count: 1 })
-    const findUniqueOrThrow = vi.fn().mockResolvedValue({
-      id: examId,
-      status: "CLOSED",
-    })
-    const queryRaw = vi.fn().mockResolvedValue([{ id: "close-won" }])
-    prismaMock.$transaction.mockImplementation(async (callback) =>
-      callback({
-        exam: { updateMany, findUniqueOrThrow },
-        auditLog: prismaMock.auditLog,
-        $queryRaw: queryRaw,
-      })
-    )
-
-    const { POST } = await import("@/app/api/exams/[id]/close/route")
-    const request = new NextRequest(
-      `http://localhost/api/exams/${examId}/close`,
-      { method: "POST", headers: { origin: "http://localhost:3000" } }
-    )
-    const response = await POST(request, {
-      params: Promise.resolve({ id: examId }),
-    })
-
+  it("finalizes the sessions it claimed", async () => {
+    closeTransaction([{ id: "close-won" }])
+    const response = await close()
     expect(response.status).toBe(200)
-    expect(queryRaw).toHaveBeenCalledOnce()
-    const query = queryRaw.mock.calls[0][0]
-    const sql = query.text as string
-    expect(query.values).toEqual(
-      expect.arrayContaining([examId, "IN_PROGRESS", "LOCKED"])
-    )
-    expect(sql).toContain('"status"::text IN')
-    expect(sql).toContain('RETURNING "id"')
     expect(finalizeMock.finalizeSession).toHaveBeenCalledWith(
       expect.objectContaining({ sessionIds: ["close-won"] })
     )
@@ -72,30 +75,8 @@ describe("POST /api/exams/[id]/close submission race", () => {
   })
 
   it("does not finalize sessions already won by submit or the deadline sweeper", async () => {
-    const queryRaw = vi.fn().mockResolvedValue([])
-    prismaMock.$transaction.mockImplementation(async (callback) =>
-      callback({
-        exam: {
-          updateMany: vi.fn().mockResolvedValue({ count: 1 }),
-          findUniqueOrThrow: vi.fn().mockResolvedValue({
-            id: examId,
-            status: "CLOSED",
-          }),
-        },
-        auditLog: prismaMock.auditLog,
-        $queryRaw: queryRaw,
-      })
-    )
-
-    const { POST } = await import("@/app/api/exams/[id]/close/route")
-    const request = new NextRequest(
-      `http://localhost/api/exams/${examId}/close`,
-      { method: "POST", headers: { origin: "http://localhost:3000" } }
-    )
-    const response = await POST(request, {
-      params: Promise.resolve({ id: examId }),
-    })
-
+    closeTransaction([])
+    const response = await close()
     expect(response.status).toBe(200)
     expect(finalizeMock.finalizeSession).toHaveBeenCalledWith(
       expect.objectContaining({ sessionIds: [] })

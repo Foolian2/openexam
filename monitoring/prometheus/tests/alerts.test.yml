@@ -1,0 +1,96 @@
+# promtool test rules monitoring/prometheus/tests/alerts.test.yml (CI: ci.yml)
+# Series carry the labels Prometheus stores: the textfile metrics keep their own
+# `job` because the node scrape job sets honor_labels (prometheus.yml).
+# In a rule test time() starts at 0, so a success timestamp of 0 is "at start".
+rule_files:
+  - ../rules/alerts.yml
+
+evaluation_interval: 1m
+
+tests:
+  - name: a backup that stopped succeeding is stale after 25h
+    interval: 1m
+    input_series:
+      - series: 'openexam_backup_last_success_timestamp_seconds{job="pg_dump",instance="node-exporter:9100"}'
+        values: "0x1800"
+      - series: 'openexam_backup_last_success_timestamp_seconds{job="wal_g",instance="node-exporter:9100"}'
+        values: "0x1800"
+      - series: 'openexam_pitr_enabled{job="node",instance="node-exporter:9100"}'
+        values: "1x1800"
+    promql_expr_test:
+      - expr: count by (alertname) (ALERTS{alertname=~".*Backup.*",alertstate="firing"})
+        eval_time: 25h
+        exp_samples: []
+      - expr: count by (alertname) (ALERTS{alertname=~".*Backup.*",alertstate="firing"})
+        eval_time: 27h
+        exp_samples:
+          - labels: '{alertname="PgDumpBackupStale"}'
+            value: 1
+          - labels: '{alertname="WalGBackupStale"}'
+            value: 1
+
+  - name: a backup that never succeeded fires, but not within the first night
+    interval: 1m
+    input_series:
+      - series: 'openexam_pitr_enabled{job="node",instance="node-exporter:9100"}'
+        values: "1x1800"
+    promql_expr_test:
+      - expr: count by (alertname) (ALERTS{alertname=~".*Backup.*",alertstate="firing"})
+        eval_time: 25h59m
+        exp_samples: []
+      - expr: count by (alertname) (ALERTS{alertname=~".*Backup.*",alertstate="firing"})
+        eval_time: 26h1m
+        exp_samples:
+          - labels: '{alertname="PgDumpBackupNeverSucceeded"}'
+            value: 1
+          - labels: '{alertname="WalGBackupNeverSucceeded"}'
+            value: 1
+
+  - name: without wal-g only the pg_dump alerts apply
+    interval: 1m
+    input_series:
+      - series: 'openexam_pitr_enabled{job="node",instance="node-exporter:9100"}'
+        values: "0x1800"
+    promql_expr_test:
+      - expr: count by (alertname) (ALERTS{alertname=~"WalG.*",alertstate="firing"})
+        eval_time: 30h
+        exp_samples: []
+
+  - name: nightly successes keep every backup alert quiet
+    interval: 1m
+    input_series:
+      # First run 3h after monitoring came up, the next one 24h later.
+      - series: 'openexam_backup_last_success_timestamp_seconds{job="pg_dump",instance="node-exporter:9100"}'
+        values: "_x180 10800x1439 97200x1439"
+      - series: 'openexam_backup_last_success_timestamp_seconds{job="wal_g",instance="node-exporter:9100"}'
+        values: "_x180 10800x1439 97200x1439"
+      - series: 'openexam_pitr_enabled{job="node",instance="node-exporter:9100"}'
+        values: "1x3100"
+    promql_expr_test:
+      - expr: count(ALERTS{alertname=~".*Backup.*",alertstate="firing"})
+        eval_time: 26h30m
+        exp_samples: []
+      - expr: count(ALERTS{alertname=~".*Backup.*",alertstate="firing"})
+        eval_time: 50h
+        exp_samples: []
+
+  - name: connections above 80% of max_connections
+    interval: 1m
+    input_series:
+      - series: 'pg_stat_activity_count{datname="openexam",state="active",job="postgres",instance="postgres-exporter:9187"}'
+        values: "100x20"
+      - series: 'pg_stat_activity_count{datname="openexam",state="idle",job="postgres",instance="postgres-exporter:9187"}'
+        values: "30x10 10x10"
+      - series: 'pg_settings_max_connections{server="postgres:5432",job="postgres",instance="postgres-exporter:9187"}'
+        values: "150x20"
+    promql_expr_test:
+      # 130 of 150
+      - expr: count(ALERTS{alertname="PostgresConnectionsSaturated",alertstate="firing"})
+        eval_time: 8m
+        exp_samples:
+          - labels: "{}"
+            value: 1
+      # 110 of 150
+      - expr: count(ALERTS{alertname="PostgresConnectionsSaturated",alertstate="firing"})
+        eval_time: 15m
+        exp_samples: []

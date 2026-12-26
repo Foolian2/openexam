@@ -1,4 +1,5 @@
 import { createParser, parseAsString, type Options } from "nuqs/server"
+import { parsePage } from "@/lib/pagination"
 
 export const serverRoundTrip = {
   shallow: false,
@@ -6,10 +7,7 @@ export const serverRoundTrip = {
 } satisfies Options
 
 export const parseAsPage = createParser({
-  parse: (value) => {
-    const parsed = parseInt(value, 10)
-    return Number.isNaN(parsed) ? 1 : Math.max(1, parsed)
-  },
+  parse: parsePage,
   serialize: (value) => String(value),
 })
   .withDefault(1)

@@ -1,5 +1,6 @@
 import { Prisma } from "@/generated/prisma/client"
 import { prisma } from "@/lib/prisma"
+import { QuestionType } from "@/generated/prisma/enums"
 
 export const QUESTION_BANK_SELECT = {
   id: true,
@@ -39,6 +40,10 @@ export type QuestionBankSortField = (typeof QUESTION_BANK_SORT_FIELDS)[number]
 
 export type QuestionBankSortDir = "asc" | "desc"
 
+export function isQuestionType(value: string): value is QuestionType {
+  return Object.hasOwn(QuestionType, value)
+}
+
 export interface QuestionBankFilters {
   creatorId: string
   type?: string
@@ -46,6 +51,22 @@ export interface QuestionBankFilters {
   q?: string
   sortBy?: QuestionBankSortField
   sortDir?: QuestionBankSortDir
+}
+
+/**
+ * The type, folder and search filters of the list and export routes. Returns
+ * null for an unknown type, which would otherwise silently drop the filter.
+ */
+export function parseQuestionBankFilters(
+  params: URLSearchParams
+): Pick<QuestionBankFilters, "type" | "folderId" | "q"> | null {
+  const type = params.get("type") || undefined
+  if (type && !isQuestionType(type)) return null
+  return {
+    type,
+    folderId: params.get("folderId") ?? undefined,
+    q: params.get("q") ?? undefined,
+  }
 }
 
 export function buildQuestionBankWhere({
@@ -57,7 +78,7 @@ export function buildQuestionBankWhere({
   const search = q?.trim()
   return {
     creatorId,
-    ...(type ? { type: type as never } : {}),
+    ...(type && isQuestionType(type) ? { type } : {}),
     ...(folderId ? { folderId } : {}),
     ...(search
       ? { title: { contains: search, mode: "insensitive" as const } }
@@ -68,25 +89,27 @@ export function buildQuestionBankWhere({
 /**
  * Maps validated sort params to a Prisma orderBy. Sort keys come from the
  * whitelist above (never raw query params), so arbitrary field sorting or
- * direction injection is impossible.
+ * direction injection is impossible. The id is a unique tiebreaker: imported
+ * rows share timestamps, and ties would make pages overlap.
  */
 export function buildQuestionBankOrderBy(
   sortBy?: QuestionBankSortField,
   sortDir?: QuestionBankSortDir
-): Prisma.QuestionBankItemOrderByWithRelationInput {
+): Prisma.QuestionBankItemOrderByWithRelationInput[] {
   const field =
     sortBy && QUESTION_BANK_SORT_FIELDS.includes(sortBy) ? sortBy : "updatedAt"
   const dir = sortDir === "asc" ? "asc" : "desc"
-  return { [field]: dir } as Prisma.QuestionBankItemOrderByWithRelationInput
+  return [
+    { [field]: dir } as Prisma.QuestionBankItemOrderByWithRelationInput,
+    { id: dir },
+  ]
 }
 
 export async function fetchQuestionBankPage(
   where: Prisma.QuestionBankItemWhereInput,
   page: number,
   limit: number,
-  orderBy: Prisma.QuestionBankItemOrderByWithRelationInput = {
-    updatedAt: "desc",
-  }
+  orderBy: Prisma.QuestionBankItemOrderByWithRelationInput[] = buildQuestionBankOrderBy()
 ): Promise<{ items: QuestionBankListItem[]; total: number }> {
   const [items, total] = await Promise.all([
     prisma.questionBankItem.findMany({

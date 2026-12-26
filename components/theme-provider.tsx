@@ -2,6 +2,7 @@
 
 import * as React from "react"
 import { ThemeProvider as NextThemesProvider, useTheme } from "next-themes"
+import { isInMonacoEditor } from "@/lib/monaco"
 
 function ThemeProvider({
   children,
@@ -28,11 +29,9 @@ function isTypingTarget(target: EventTarget | null) {
 
   return (
     target.isContentEditable ||
-    // Monaco can use a div with EditContext instead of a textarea. Treat its
-    // entire editor as a typing target so native input never toggles the theme.
-    target.closest(
-      "input, textarea, select, [role='textbox'], .monaco-editor"
-    ) !== null
+    target.closest("input, textarea, select, [role='textbox']") !== null ||
+    // The entire editor, so native input never toggles the theme.
+    isInMonacoEditor(target)
   )
 }
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Daily PostgreSQL backup (PRD §12.3 / §15.2). Run from host cron, e.g.:
-#   0 3 * * * /opt/openexam/scripts/backup.sh >> /var/log/openexam-backup.log 2>&1
+#   0 3 * * * /opt/openexam/scripts/backup.sh >> /opt/openexam/logs/openexam-backup.log 2>&1
 # Keeps 14 days locally. NOTE: this is daily-RPO pg_dump, not <1h PITR — see
 # scripts/pitr-backup.sh (WAL archiving via wal-g) for that, installed
 # separately by scripts/setup-monitoring.sh. Copy dumps offsite regardless.
@@ -19,12 +19,11 @@ chmod 700 "$BACKUP_DIR"
 # Seconds in the name: two dumps in the same minute (./openexam restore takes
 # a safety dump right before restoring) must not overwrite each other.
 out="$BACKUP_DIR/openexam-$(date +%F-%H%M%S).dump"
-[ ! -e "$out" ] || { echo "ERROR: $out already exists"; exit 1; }
-docker compose -f docker-compose.prod.yml --env-file .env.prod \
-  exec -T postgres pg_dump -U openexam -Fc openexam > "$out"
-
-# Fail loudly on empty dumps rather than silently rotating good ones away.
-[ -s "$out" ] || { echo "ERROR: empty dump $out"; rm -f "$out"; exit 1; }
+# Fails, leaving nothing named like a dump, rather than letting an incomplete
+# one rotate good ones away.
+source scripts/lib/dump.sh
+dump_database "$out" docker compose -f docker-compose.prod.yml --env-file .env.prod \
+  exec -T postgres pg_dump -U openexam -Fc openexam
 
 find "$BACKUP_DIR" -name 'openexam-*.dump' -mtime "+$RETENTION_DAYS" -delete
 

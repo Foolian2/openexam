@@ -3,6 +3,7 @@ import { Text, View } from "@react-pdf/renderer"
 import type { PdfAnswerData } from "./types"
 import { pdfStyles, pdfColors } from "./styles"
 import { TemplateText } from "./question"
+import { keepTogether } from "./layout"
 import type { ViewerQuestionConfig } from "@/lib/types/questions"
 
 function MatchingTexts({ config }: { config: unknown }) {
@@ -36,7 +37,9 @@ function MultiLine({
   text: string
   style?: (typeof pdfStyles)[keyof typeof pdfStyles]
 }) {
-  const lines = text.split("\n")
+  // One node per line, but paginating thousands of nodes takes minutes; a long
+  // text is a single node instead.
+  const lines = keepTogether(text) ? text.split("\n") : [text]
   return (
     <View>
       {lines.map((line, i) => (
@@ -134,7 +137,10 @@ export function PdfAnswer({ a }: { a: PdfAnswerData }) {
       const code = (answer?.code as string | undefined) ?? ""
       body =
         code.trim().length > 0 ? (
-          <MultiLine text={code} style={pdfStyles.code} />
+          // One node: the box style has padding and a border, which a node per
+          // line would repeat, making the block taller than keepTogether
+          // assumes and than a page.
+          <Text style={pdfStyles.code}>{code}</Text>
         ) : (
           <Text style={[pdfStyles.answerText, { color: pdfColors.faint }]}>
             Kein Code abgegeben
@@ -183,7 +189,7 @@ export function PdfAnswer({ a }: { a: PdfAnswerData }) {
   }
 
   return (
-    <View style={pdfStyles.answerBlock} wrap={false}>
+    <View style={pdfStyles.answerBlock} wrap={!keepTogether(a)}>
       {a.grade && (
         <View
           style={{

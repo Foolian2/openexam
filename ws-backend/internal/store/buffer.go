@@ -9,8 +9,10 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/redis/go-redis/v9"
 )
 
@@ -300,7 +302,7 @@ func (f *Flusher) flushExam(ctx context.Context, examID string) error {
 		sessionSet[entry.SessionID] = struct{}{}
 	}
 
-	if err := f.store.FlushAnswers(ctx, upserts); err != nil {
+	if err := f.writeAnswers(ctx, examID, upserts); err != nil {
 		f.log.Error("flusher: flush failed, keeping buffer for retry", "examId", examID, "error", err)
 		// Dirty membership survives until cleanup, so on an ordinary failure
 		// this SAdd is redundant. It stays as belt-and-braces for the
@@ -338,4 +340,35 @@ func (f *Flusher) flushExam(ctx context.Context, examID string) error {
 		sessionIDs = append(sessionIDs, id)
 	}
 	return f.store.TouchLastSeenBatch(ctx, sessionIDs)
+}
+
+// writeAnswers persists a batch, isolating answers Postgres refuses to store.
+// FlushAnswers is all or nothing, so one such answer would otherwise fail
+// every flush and keep the whole exam's answers out of Postgres. Splitting in
+// halves finds it in a few round trips. The refused answer is dropped from the
+// buffer like a malformed entry: it would fail every future tick too. This is
+// the backstop; hub.validAnswerContent is meant to reject such content first.
+func (f *Flusher) writeAnswers(ctx context.Context, examID string, answers []AnswerUpsert) error {
+	err := f.store.FlushAnswers(ctx, answers)
+	if err == nil || !isUnstorable(err) {
+		return err
+	}
+	if len(answers) == 1 {
+		f.log.Error("flusher: dropping answer Postgres cannot store", "examId", examID,
+			"sessionId", answers[0].SessionID, "questionId", answers[0].QuestionID, "error", err)
+		return nil
+	}
+	mid := len(answers) / 2
+	if err := f.writeAnswers(ctx, examID, answers[:mid]); err != nil {
+		return err
+	}
+	return f.writeAnswers(ctx, examID, answers[mid:])
+}
+
+// isUnstorable reports a data exception (SQLSTATE class 22): the value itself
+// is at fault, so retrying cannot help. Outages, lock timeouts and the like
+// are other classes and must keep the batch for a retry.
+func isUnstorable(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && strings.HasPrefix(pgErr.Code, "22")
 }

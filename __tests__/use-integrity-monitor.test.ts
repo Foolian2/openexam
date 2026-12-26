@@ -88,6 +88,44 @@ describe("clipboard", () => {
   })
 })
 
+describe("code editor (Monaco)", () => {
+  // Monaco 0.55 focuses a plain div with an EditContext: not contentEditable,
+  // and no input or textarea.
+  function monacoInput() {
+    const editor = document.body.appendChild(document.createElement("div"))
+    editor.className = "monaco-editor"
+    const input = editor.appendChild(document.createElement("div"))
+    input.className = "native-edit-context"
+    return input
+  }
+
+  it("leaves clipboard events and shortcuts in the code answer alone", () => {
+    const { onEvent } = setup()
+    const input = monacoInput()
+    for (const type of ["copy", "paste", "cut"] as const) {
+      expect(clipboard(type, input).defaultPrevented).toBe(false)
+    }
+    for (const k of ["c", "v", "x"]) {
+      expect(key({ key: k, ctrlKey: true }, input).defaultPrevented).toBe(false)
+    }
+    expect(onEvent).not.toHaveBeenCalled()
+  })
+
+  it("still blocks devtools shortcuts typed in the editor", () => {
+    setup()
+    const input = monacoInput()
+    expect(key({ key: "F12" }, input).defaultPrevented).toBe(true)
+  })
+
+  it("still blocks copying exam content next to an editor", () => {
+    const { onEvent } = setup()
+    monacoInput()
+    const question = document.body.appendChild(document.createElement("p"))
+    expect(clipboard("copy", question).defaultPrevented).toBe(true)
+    expect(onEvent).toHaveBeenCalledExactlyOnceWith("COPY_BLOCKED", undefined)
+  })
+})
+
 describe("keyboard shortcuts", () => {
   it.each([
     [{ key: "c", ctrlKey: true }, "COPY_BLOCKED", "shortcut"],

@@ -10,6 +10,7 @@ import { SEB_FILE_UPLOAD_MESSAGE } from "@/lib/seb-question-policy"
 import { lockExamRow } from "@/lib/exam-question-mutation"
 import { SHARED_START_LEAD_MS } from "@/lib/exam-schedule"
 import { computeEffectiveEndTime } from "@/lib/exam-session"
+import { toExamResponse } from "@/lib/exam-response"
 
 type Params = { params: Promise<{ id: string }> }
 
@@ -178,5 +179,9 @@ export async function POST(request: NextRequest, { params }: Params) {
     }),
   })
 
-  return NextResponse.json({ exam: updated, startedWaiting, startsAt })
+  return NextResponse.json({
+    exam: toExamResponse(updated),
+    startedWaiting,
+    startsAt,
+  })
 }

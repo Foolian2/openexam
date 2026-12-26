@@ -7,6 +7,7 @@ import { prisma } from "@/lib/prisma"
 import { getClientIp } from "@/lib/client-ip"
 import { createAuditLog } from "@/lib/audit"
 import { notFound, validationError } from "@/lib/api-response"
+import { toExamResponse } from "@/lib/exam-response"
 
 type Params = { params: Promise<{ id: string }> }
 
@@ -53,5 +54,5 @@ export async function PATCH(request: NextRequest, { params }: Params) {
     ipAddress: getClientIp(request) ?? undefined,
   })
 
-  return NextResponse.json({ exam: updated })
+  return NextResponse.json({ exam: toExamResponse(updated) })
 }

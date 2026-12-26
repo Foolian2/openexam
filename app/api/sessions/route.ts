@@ -332,7 +332,22 @@ async function resumeSession(
     if (isWaiting(existing.status)) {
       // Still WAITING under an ACTIVE exam: Start converts every waiting
       // session in its own transaction, so this only happens if a waiting
-      // join raced it. Treat it as a late join rather than refusing it.
+      // join raced it. Treat it as a late join rather than refusing it, but
+      // only while the exam is still open: the exam row, locked before the
+      // session as in close, keeps a close from committing in between and
+      // leaving a running session in a closed exam.
+      const [open] = await tx.$queryRaw<{ id: string }[]>`
+        SELECT "id" FROM "Exam"
+        WHERE "id" = ${exam.id} AND "status" = 'ACTIVE'
+        FOR SHARE
+      `
+      if (!open) {
+        throw new ApiError(
+          409,
+          "CONFLICT",
+          "Prüfung oder Sitzung ist nicht mehr aktiv. Bitte erneut laden."
+        )
+      }
       await tx.examSession.updateMany({
         where: { id: existing.id, status: "WAITING" },
         data: {

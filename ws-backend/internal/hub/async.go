@@ -90,21 +90,25 @@ func (r *Room) offloadLossy(what string, job asyncJob) {
 	}
 }
 
-// offloadDurable queues a job, running it INLINE if the queue is full.
+// offloadDurable queues a job, running inline instead if the queue is full.
 //
 // For work whose loss is a real data loss — the integrity event INSERT. Under
 // enough pressure to fill the queue this degrades to the old synchronous
 // behaviour (a stalled room) rather than silently dropping rows, which is the
 // right trade: slow beats wrong. Must only be called from the room goroutine,
-// since the inline path runs the job there.
-func (r *Room) offloadDurable(what string, job asyncJob) {
+// since inline runs there.
+//
+// inline is separate from queued because it runs on the room goroutine: it
+// must not send on a channel that only this goroutine drains, or the room
+// waits on itself forever. It may touch room state directly instead.
+func (r *Room) offloadDurable(what string, queued, inline asyncJob) {
 	select {
-	case r.async <- job:
+	case r.async <- queued:
 	default:
 		r.log.Warn("async queue full, running job inline", "examId", r.examID, "job", what)
 		metrics.AsyncQueueFull.WithLabelValues("durable_inline").Inc()
 		ctx, cancel := context.WithTimeout(context.Background(), asyncJobTimeout)
 		defer cancel()
-		job(ctx)
+		inline(ctx)
 	}
 }

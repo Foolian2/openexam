@@ -54,9 +54,11 @@ beforeEach(() => {
     creatorId: "teacher1",
     status: "ACTIVE",
   })
-  // First raw query: the FOR UPDATE re-read. Second: the set-based UPDATE.
+  // Raw queries: the locking exam re-read, the session row locks, then the
+  // set-based UPDATE.
   txMock.$queryRaw
     .mockResolvedValueOnce([{ status: "ACTIVE" }])
+    .mockResolvedValueOnce([])
     .mockResolvedValueOnce(extended)
   redisMock.publish.mockResolvedValue(1)
 })
@@ -121,19 +123,30 @@ describe("POST /api/exams/[id]/extend: exam state", () => {
     // Both queries are Prisma.sql objects. Without FOR UPDATE the re-read
     // doesn't serialize with the close endpoint, so a close could commit
     // between it and the UPDATE and sessions would still be extended.
-    const [[lock], [update]] = txMock.$queryRaw.mock.calls
+    const [[lock], , [update]] = txMock.$queryRaw.mock.calls
     expect(lock.sql).toMatch(
-      /SELECT "status" FROM "Exam" WHERE "id" = \? FOR UPDATE/
+      /SELECT "status" FROM "Exam" WHERE "id" = \? FOR NO KEY UPDATE/
     )
     expect(lock.values).toEqual([EXAM_ID])
     expect(update.sql).toMatch(/^\s*UPDATE "ExamSession"/)
+  })
+
+  it("locks the sessions in id order before the bulk update", async () => {
+    await extend()
+    // FlushAnswers locks in id order; the UPDATE alone locks in scan order
+    // and the two can deadlock.
+    const [, [lock]] = txMock.$queryRaw.mock.calls
+    expect(lock.sql).toMatch(
+      /FROM "ExamSession"[\s\S]*ORDER BY "id"\s+FOR UPDATE/
+    )
+    expect(lock.values).toEqual([EXAM_ID, "IN_PROGRESS", "LOCKED"])
   })
 
   it("also extends SEB sessions whose clock has not started yet", async () => {
     await extend()
     // NULL + interval stays NULL; the grant lands in timeExtensionMin and
     // the clock start folds it into the deadline.
-    const [, [update]] = txMock.$queryRaw.mock.calls
+    const [, , [update]] = txMock.$queryRaw.mock.calls
     expect(update.sql).not.toMatch(/"effectiveEndTime" IS NOT NULL/)
   })
 })
@@ -199,6 +212,7 @@ describe("POST /api/exams/[id]/extend: success", () => {
     txMock.$queryRaw.mockReset()
     txMock.$queryRaw
       .mockResolvedValueOnce([{ status: "ACTIVE" }])
+      .mockResolvedValueOnce([])
       .mockResolvedValueOnce([])
 
     const res = await extend()

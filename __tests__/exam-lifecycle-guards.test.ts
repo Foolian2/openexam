@@ -12,7 +12,11 @@ const {
 } = vi.hoisted(() => ({
   prismaMock: {
     $transaction: vi.fn(),
-    exam: { findUnique: vi.fn(), updateMany: vi.fn() },
+    exam: {
+      findUnique: vi.fn(),
+      findUniqueOrThrow: vi.fn(),
+      updateMany: vi.fn(),
+    },
   },
   txMock: {
     $queryRaw: vi.fn(),
@@ -93,14 +97,16 @@ describe("publish guard", () => {
     )
   })
   it("200s when it wins", async () => {
-    prismaMock.exam.findUnique
-      .mockResolvedValueOnce({
-        id: ID,
-        creatorId: "t1",
-        status: "DRAFT",
-        _count: { questions: 1 },
-      })
-      .mockResolvedValueOnce({ id: ID, status: "PUBLISHED" })
+    prismaMock.exam.findUnique.mockResolvedValueOnce({
+      id: ID,
+      creatorId: "t1",
+      status: "DRAFT",
+      _count: { questions: 1 },
+    })
+    prismaMock.exam.findUniqueOrThrow.mockResolvedValueOnce({
+      id: ID,
+      status: "PUBLISHED",
+    })
     prismaMock.exam.updateMany.mockResolvedValue({ count: 1 })
     const { POST } = await import("@/app/api/exams/[id]/publish/route")
     const res = await POST(post(), params)
@@ -227,9 +233,15 @@ describe("mark-graded guard", () => {
     )
   })
   it("200s when it wins", async () => {
-    prismaMock.exam.findUnique
-      .mockResolvedValueOnce({ id: ID, creatorId: "t1", status: "CLOSED" })
-      .mockResolvedValueOnce({ id: ID, status: "GRADED" })
+    prismaMock.exam.findUnique.mockResolvedValueOnce({
+      id: ID,
+      creatorId: "t1",
+      status: "CLOSED",
+    })
+    prismaMock.exam.findUniqueOrThrow.mockResolvedValueOnce({
+      id: ID,
+      status: "GRADED",
+    })
     prismaMock.exam.updateMany.mockResolvedValue({ count: 1 })
     const { POST } = await import("@/app/api/exams/[id]/mark-graded/route")
     const res = await POST(post(), params)

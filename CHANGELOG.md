@@ -6,8 +6,64 @@ All notable changes to OpenExam are documented here. The format follows
 
 ## [Unreleased]
 
+### Security
+
+- Update pnpm from 12.3.4 to 12.30.1 (GHSA-jg5c-8mvg-5wph), `domutils` to 4.1.2
+  (GHSA-67qx-9g9r-35qr, GHSA-42h4-gpjh-8xhf) and `postcss-selector-parser` to
+  7.2.1. Building from source now needs pnpm 12.30.1.
+
+## [1.1.0] - 2026-12-22
+
+> **After upgrading:** re-run `scripts/setup-monitoring.sh` if you use the
+> monitoring profile (it moves two cron logs out of `/var/log`), and deploy
+> between exams: with encrypted SFTP backups Postgres is recreated. Exams
+> archived before they were marked as graded no longer show results to
+> students; unarchive and mark them as graded to release them. Exams archived
+> by a version that did not record this keep showing them.
+
+### Changed
+
+- Upgrade the Cap CAPTCHA from 3.1.17 to 4.1.5 and its widget to 0.1.69.
+  `deploy.sh` resets the site key's secret when Cap 4 would refuse it (keys
+  created by Cap 3.1.10 or older) and updates `CAP_SECRET_KEY` itself; deploy
+  between exams. Cap still keeps only hourly totals, no IP addresses, and does
+  not contact the Cap project. See DEPLOYMENT.md, "Cap 3 → Cap 4 upgrade".
+- Teacher registration gives up on an unresponsive Cap after 5 seconds and
+  rejects the attempt instead of hanging.
+
 ### Fixed
 
+- Close and extend exams while many answers are being saved, and never drop an
+  answer that was acknowledged just before the exam closed.
+- Do not auto-submit an exam whose time was extended after a failed automatic
+  submission, and refuse a timeout submission before the stored deadline.
+- Never replay a replaced tab's old answers over newer ones, also when that tab
+  takes the exam back or retries a failed save.
+- Do not start a waiting student's exam when it is closed at the same moment.
+- Keep unsaved answers when the exam page fails to load or is reloaded while
+  loading, and remove leftover answers from the browser once an exam is
+  submitted, also when the teacher closes it.
+- Answer the clicked question when a duplicated single-choice question is in
+  the same exam, let students confirm an ordering or matching that needs no
+  change, and allow copy and paste inside code answers.
+- Accept allowed file types however they were written (`PDF`, `pdf, docx`).
+- Keep results hidden when an exam is archived before grading is finished, and
+  for sessions that were never submitted; the exam list says when released
+  results still wait for grading.
+- Count characters, not bytes, when checking the length of a live-saved answer,
+  so long answers with umlauts are accepted.
+- Print long questions and answers across PDF pages instead of cutting them off,
+  and a code answer as one block.
+- Export and list every question bank item exactly once.
+- Sign an account out everywhere on `create-teacher --reset-password`, and
+  record accounts created and passwords reset by it in the audit log.
+- Make the backup and Postgres connection alerts fire, write the monitoring cron
+  logs where a non-root deploy user can, and keep `max_connections=150` with
+  encrypted SFTP backups.
+- Prune offsite dumps only while a recent one is offsite, and never leave a
+  partial dump that looks complete.
+- Run migrations before replacing containers, so a failed one leaves the running
+  release up, and explain recovery in `rollback.sh`.
 - Stop `deploy.sh` from paging a false critical `ContainerDown` for a web
   replica that the deploy itself replaced. It recreated Prometheus on every
   deploy, right after rolling the app, so the restart dropped the marker that
@@ -18,6 +74,16 @@ All notable changes to OpenExam are documented here. The format follows
   inside the running container, which still sees the previous
   `prometheus.yml`, so a broken new file passed and Prometheus was recreated
   into a crash loop.
+- Keep the submit button of the login, registration and forgot-password forms
+  disabled until the captcha is solved, with a hint saying to confirm «Ich bin
+  ein Mensch». Clicking earlier sent the request without a captcha token, which
+  the server rejected with a 400 that users saw as a failed login.
+  If the captcha script cannot load, the hint says so instead of pointing at a
+  widget that never appears.
+- Stop automatic grading from sending overlapping queries on one database
+  connection. Its transaction loaded the session's answers, grades and
+  questions in parallel, which `pg` 8 tolerates with a deprecation warning and
+  `pg` 9 will refuse; they are now read one after another.
 
 ### Security
 
@@ -113,7 +179,9 @@ release.
 - New entries go under **[Unreleased]** above, grouped by `Added` / `Changed` / `Fixed` /
   `Removed` / `Security` (per Keep a Changelog).
 - On release, rename that section to `## [X.Y.Z] - YYYY-MM-DD`, add a fresh empty
-  `## [Unreleased]`, bump `package.json`, and tag the merge commit.
+  `## [Unreleased]`, update the links at the end of this file, bump `package.json`, and push a
+  `vX.Y.Z` tag on the merge commit. `.github/workflows/release.yml` then publishes the GitHub
+  release with that section as its notes (preview: `scripts/release-notes.sh X.Y.Z`).
 - MAJOR: breaking operator-facing changes — a removed or renamed env var, or a
   migration that drops or renames something an older release reads (so
   `scripts/rollback.sh` can no longer go back without a restore).
@@ -128,6 +196,7 @@ release.
 - Entries should describe user/operator-visible impact, not restate the commit message —
   "Added X so Y is now possible," not "refactored X."
 
-[Unreleased]: https://github.com/Foolian2/openexam/compare/v1.0.1...HEAD
+[Unreleased]: https://github.com/Foolian2/openexam/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/Foolian2/openexam/compare/v1.0.1...v1.1.0
 [1.0.1]: https://github.com/Foolian2/openexam/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/Foolian2/openexam/releases/tag/v1.0.0

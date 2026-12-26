@@ -7,6 +7,7 @@ const upsertMock = vi.fn()
 const updateManyMock = vi.fn()
 const transactionMock = vi.fn(async (ops: unknown[]) => Promise.all(ops))
 const createAuditLogMock = vi.fn()
+const autoGradeSessionMock = vi.fn()
 
 vi.mock("@/lib/prisma", () => ({
   prisma: {
@@ -24,6 +25,10 @@ vi.mock("@/lib/audit", () => ({
   createAuditLog: (...args: unknown[]) => createAuditLogMock(...args),
 }))
 
+vi.mock("@/lib/grading/grade-session", () => ({
+  autoGradeSession: (...args: unknown[]) => autoGradeSessionMock(...args),
+}))
+
 import { applyBulkGrade } from "@/lib/grading/bulk-grade"
 
 const examId = "exam1"
@@ -35,8 +40,8 @@ function exam(overrides: Partial<{ status: string; creatorId: string }> = {}) {
     creatorId: teacherId,
     status: "CLOSED",
     questions: [
-      { id: "q1", points: 4 },
-      { id: "q2", points: 6 },
+      { id: "q1", points: 4, type: "TRUE_FALSE" },
+      { id: "q2", points: 6, type: "FREE_TEXT" },
     ],
     ...overrides,
   }
@@ -53,6 +58,8 @@ beforeEach(() => {
   updateManyMock.mockResolvedValue({ count: 0 })
   transactionMock.mockClear()
   createAuditLogMock.mockReset()
+  autoGradeSessionMock.mockReset()
+  autoGradeSessionMock.mockResolvedValue(undefined)
   createAuditLogMock.mockResolvedValue(undefined)
 })
 
@@ -126,6 +133,42 @@ describe("applyBulkGrade — ZERO_UNGRADED", () => {
       ],
       skipDuplicates: true,
     })
+  })
+
+  it("auto-grades before zeroing, so a missed auto-grade can't become a manual 0", async () => {
+    findUniqueMock.mockResolvedValue(exam())
+    findManyMock.mockResolvedValue([
+      { id: "s1", grades: [{ questionId: "q1" }] }, // only free text open
+      { id: "s2", grades: [] }, // auto-grading never ran
+    ])
+    let zeroedBeforeAutoGrade: boolean | undefined
+    autoGradeSessionMock.mockImplementation(async () => {
+      await new Promise((r) => setTimeout(r))
+      zeroedBeforeAutoGrade = createManyMock.mock.calls.length > 0
+    })
+    await applyBulkGrade({
+      examId,
+      teacherId,
+      sessionIds: ["s1", "s2"],
+      action: { action: "ZERO_UNGRADED" },
+    })
+    expect(autoGradeSessionMock.mock.calls).toEqual([["s2"]])
+    expect(zeroedBeforeAutoGrade).toBe(false)
+  })
+
+  it("writes no zeros when auto-grading fails", async () => {
+    findUniqueMock.mockResolvedValue(exam())
+    findManyMock.mockResolvedValue([{ id: "s1", grades: [] }])
+    autoGradeSessionMock.mockRejectedValue(new Error("db down"))
+    await expect(
+      applyBulkGrade({
+        examId,
+        teacherId,
+        sessionIds: ["s1"],
+        action: { action: "ZERO_UNGRADED" },
+      })
+    ).rejects.toThrow("db down")
+    expect(createManyMock).not.toHaveBeenCalled()
   })
 
   it("never touches already-graded questions, including auto-graded ones", async () => {

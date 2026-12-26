@@ -10,7 +10,11 @@ import { signIn } from "@/lib/auth-client"
 import { loginSchema, type LoginInput } from "@/lib/validators/auth"
 import { MicrosoftSignInButton } from "@/components/auth/microsoft-signin-button"
 import { SsoPrivacyNotice } from "@/components/legal/privacy-acknowledgement"
-import { CapWidget } from "@/components/auth/cap-widget"
+import {
+  CaptchaPendingHint,
+  CapWidget,
+  useCaptchaGate,
+} from "@/components/auth/cap-widget"
 import { PasskeySignInButton } from "@/components/auth/passkey-signin-button"
 import { OrDivider } from "@/components/auth/or-divider"
 import { Input } from "@/components/ui/input"
@@ -48,14 +52,6 @@ export function LoginForm({
   const router = useRouter()
   const destination = redirectTo ?? "/dashboard"
   const [error, setError] = useState<string | null>(null)
-  const [capToken, setCapToken] = useState<string | null>(null)
-  // Cap tokens are single-use — better-auth's captcha plugin consumes it on
-  // verify regardless of whether the credentials themselves are valid.
-  // Bumping this remounts <CapWidget> after any failed attempt so it
-  // re-solves for a fresh token, instead of silently reusing a dead one on
-  // retry (which otherwise surfaces as a confusing captcha error, not a
-  // wrong-password error).
-  const [capKey, setCapKey] = useState(0)
 
   const {
     control,
@@ -65,6 +61,7 @@ export function LoginForm({
     resolver: zodResolver(loginSchema),
     defaultValues: { email: "", password: "" },
   })
+  const captcha = useCaptchaGate(isSubmitting)
 
   async function onSubmit(data: LoginInput) {
     setError(null)
@@ -78,7 +75,7 @@ export function LoginForm({
         // bounced to /login?next=destination, so the deep link
         // survives instead of dropping to the default dashboard.
         callbackURL: destination,
-        fetchOptions: { headers: { "x-captcha-response": capToken ?? "" } },
+        fetchOptions: { headers: { "x-captcha-response": captcha.token } },
       })
       if (result.error) {
         if (result.error.code === "EMAIL_NOT_VERIFIED") {
@@ -88,8 +85,7 @@ export function LoginForm({
           return
         }
         setError(authErrorMessage(result.error, "Anmeldung fehlgeschlagen."))
-        setCapToken(null)
-        setCapKey((k) => k + 1)
+        captcha.reset()
       } else {
         router.push(destination)
       }
@@ -99,8 +95,7 @@ export function LoginForm({
           ? e.message
           : "Verbindungsfehler. Bitte versuchen Sie es erneut."
       )
-      setCapToken(null)
-      setCapKey((k) => k + 1)
+      captcha.reset()
     }
   }
 
@@ -176,8 +171,8 @@ export function LoginForm({
               </Link>
             </Field>
           </FieldGroup>
-          <CapWidget key={capKey} onSolve={setCapToken} />
-          <Button type="submit" className="w-full" disabled={isSubmitting}>
+          <CapWidget gate={captcha} />
+          <Button type="submit" className="w-full" {...captcha.submitProps}>
             {isSubmitting ? (
               <>
                 <Spinner data-icon="inline-start" />
@@ -187,6 +182,7 @@ export function LoginForm({
               "Anmelden"
             )}
           </Button>
+          <CaptchaPendingHint gate={captcha} />
         </form>
       </CardContent>
       <CardFooter className="flex flex-col gap-2 text-sm text-muted-foreground">

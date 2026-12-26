@@ -9,7 +9,9 @@ services:
       SSH_PRIVATE_KEY_PATH: /run/secrets/walg_ssh_key
       WALG_LIBSODIUM_KEY_PATH: /run/secrets/walg_libsodium_key
       WALG_LIBSODIUM_KEY_TRANSFORM: hex
-    command: [postgres, -c, archive_mode=on, -c, "archive_command=wal-g wal-push %p", -c, archive_timeout=60, -c, io_method=worker, -c, io_workers=3]
+    # Replaces the base file's list instead of adding to it, so every setting
+    # there is repeated here (__tests__/compose-files.test.ts).
+    command: [postgres, -c, archive_mode=on, -c, "archive_command=wal-g wal-push %p", -c, archive_timeout=60, -c, io_method=worker, -c, io_workers=3, -c, max_connections=150]
     secrets:
       - walg_ssh_key
       - walg_libsodium_key

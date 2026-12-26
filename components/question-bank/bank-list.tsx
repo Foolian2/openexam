@@ -73,10 +73,7 @@ import {
   NewBankFolderButton,
   SelectedFolderActions,
 } from "@/components/question-bank/folder-manager"
-import {
-  questionBankSearchParams,
-  serializeQuestionBankSearchParams,
-} from "@/lib/search-params/question-bank"
+import { questionBankSearchParams } from "@/lib/search-params/question-bank"
 import { tablePendingClass } from "@/lib/search-params/shared"
 import { cn } from "@/lib/utils"
 import type { QuestionType } from "@/generated/prisma/client"
@@ -278,26 +275,19 @@ export function BankList({ items, total, limit, folders }: Props) {
     setExporting(true)
     try {
       const items: Record<string, unknown>[] = []
-      let page = 1
-      for (;;) {
-        const query = serializeQuestionBankSearchParams({
-          page,
-          type,
-          folderId,
-          q,
-        })
-        const res = await fetch(`/api/question-bank/export${query}`)
+      let after: string | null = null
+      do {
+        const query = new URLSearchParams({ type, folderId, q })
+        if (after) query.set("after", after)
+        const res = await fetch(`/api/question-bank/export?${query}`)
         if (!res.ok) {
           toast.error("Export fehlgeschlagen")
           return
         }
         const data = await res.json()
         items.push(...data.items)
-        // Stop once a page comes back short of the limit, or empty — robust
-        // against `total` shifting mid-export if items are added concurrently.
-        if (data.items.length === 0 || data.items.length < data.limit) break
-        page += 1
-      }
+        after = data.next
+      } while (after)
       const blob = new Blob([JSON.stringify(items, null, 2)], {
         type: "application/json",
       })

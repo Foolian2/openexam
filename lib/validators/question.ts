@@ -3,6 +3,11 @@ import type { QuestionType as PrismaQuestionType } from "@/generated/prisma/enum
 import type { QuestionType } from "@/lib/types/questions"
 import { MAX_UPLOAD_MB } from "@/lib/upload-budget"
 import { placeholderIds } from "@/lib/fill-blank-template"
+import {
+  ALLOWED_EXTENSION_RE,
+  invalidExtensionMessage,
+  normalizeExtensions,
+} from "@/lib/file-extensions"
 
 /** Upper bound for a question's points (any decimal below it is fine). */
 export const MAX_QUESTION_POINTS = 1000
@@ -79,6 +84,11 @@ const freeTextConfigSchema = z.object({
     .optional(),
 })
 
+// Grading trims both sides, so an answer of only spaces could never match.
+const acceptedAnswerSchema = z
+  .string()
+  .refine((answer) => answer.trim() !== "", "Antwort darf nicht leer sein")
+
 const fillBlankConfigSchema = z
   .object({
     template: z.string().min(1, "Vorlage darf nicht leer sein"),
@@ -87,7 +97,7 @@ const fillBlankConfigSchema = z
         z.object({
           id: z.string(),
           acceptedAnswers: z
-            .array(z.string().min(1, "Antwort darf nicht leer sein"))
+            .array(acceptedAnswerSchema)
             .min(1, "Mindestens eine akzeptierte Antwort erforderlich"),
           caseSensitive: z.boolean(),
         })
@@ -134,9 +144,27 @@ const fillBlankConfigSchema = z
   })
 
 const fileUploadConfigSchema = z.object({
+  // Normalised, not rejected, where possible: an edit of a stored question
+  // sends its old list along.
   allowedExtensions: z
     .array(z.string())
-    .min(1, "Mindestens eine Dateierweiterung erforderlich"),
+    .transform(normalizeExtensions)
+    .superRefine((exts, ctx) => {
+      if (exts.length === 0) {
+        ctx.addIssue({
+          code: "custom",
+          message: "Mindestens eine Dateierweiterung erforderlich",
+        })
+      }
+      for (const ext of exts) {
+        if (!ALLOWED_EXTENSION_RE.test(ext)) {
+          ctx.addIssue({
+            code: "custom",
+            message: invalidExtensionMessage(ext),
+          })
+        }
+      }
+    }),
   // Clamped, not rejected: question-bank exports and older imports may still
   // carry the pre-Postgres 100 MB limit.
   maxFileSizeMB: z
@@ -196,7 +224,7 @@ const trueFalseConfigSchema = z.object({
 
 const shortAnswerConfigSchema = z.object({
   acceptedAnswers: z
-    .array(z.string().min(1, "Antwort darf nicht leer sein"))
+    .array(acceptedAnswerSchema)
     .min(1, "Mindestens eine akzeptierte Antwort erforderlich"),
   caseSensitive: z.boolean(),
   maxLength: z.number().int().min(1).max(1000),

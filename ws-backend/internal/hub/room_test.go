@@ -1416,7 +1416,9 @@ func TestRoom_AsyncWorker_DurableFallsBackInline(t *testing.T) {
 
 	done := make(chan struct{})
 	go func() {
-		room.offloadDurable("test-inline-fallback", func(ctx context.Context) {
+		room.offloadDurable("test-inline-fallback", func(context.Context) {
+			t.Error("ran the queued job although the queue was full")
+		}, func(ctx context.Context) {
 			_, _ = rs.SaveIntegrityEventIfOwner(ctx, "exam-1", "sess-1", "TAB_HIDDEN", "", time.Now(), "auth-sess-1", "tab-sess-1")
 		})
 		close(done)
@@ -1983,5 +1985,73 @@ func TestRoom_ReplacedSocketKeepsAccurateGauge(t *testing.T) {
 	t.Logf("sockets remaining=%d gauge drift=%v", len(r.students), delta)
 	if len(r.students) != 0 || delta != 0 {
 		t.Fatal("connection gauge drifted after replacement")
+	}
+}
+
+// integrityRoom returns a room whose goroutine is not running, so a test can
+// call handleIntegrityEvent as that goroutine would.
+func integrityRoom(rs *fakeRoomStore) (*Room, *Client) {
+	r := newRoom("exam-1", rs, &fakeBuffer{}, &fakeFlusher{}, func(string, []byte) error { return nil }, "i", time.Minute, time.Second, nil)
+	lim := &sessionLimits{}
+	r.limits["s"] = lim
+	r.state["s"] = &sessionState{sessionLimits: lim}
+	return r, &Client{sessionID: "s"}
+}
+
+func integrityEnvelope(t *testing.T, detail string) protocol.Envelope {
+	t.Helper()
+	data, err := json.Marshal(protocol.IntegrityEventData{Kind: "TAB_HIDDEN", Detail: detail})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return protocol.Envelope{Type: protocol.TypeIntegrityEvent, Data: data}
+}
+
+// With both the async queue and the result channel full, the inline fallback
+// must not wait on the result channel: only the calling goroutine drains it.
+func TestRoom_IntegrityEvent_InlineFallbackDoesNotDeadlock(t *testing.T) {
+	rs := newFakeRoomStore()
+	r, c := integrityRoom(rs)
+	for i := 0; i < cap(r.async); i++ {
+		r.async <- func(context.Context) {}
+	}
+	for i := 0; i < cap(r.integrityResults); i++ {
+		r.integrityResults <- integrityResult{client: c, kind: "TAB_HIDDEN"}
+	}
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		r.handleIntegrityEvent(context.Background(), c, integrityEnvelope(t, ""))
+	}()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("room goroutine is stuck waiting on itself")
+	}
+	if n := len(rs.events()); n != 1 {
+		t.Fatalf("got %d stored events, want 1", n)
+	}
+	if n := r.limits["s"].integrityCount; n != 1 {
+		t.Fatalf("integrityCount = %d, want the inline event counted", n)
+	}
+}
+
+// Postgres rejects text with a split character or a NUL, which would lose
+// the event while the teacher's counter still went up.
+func TestRoom_IntegrityEvent_DetailIsStorable(t *testing.T) {
+	for name, tc := range map[string]struct{ in, want string }{
+		"cut inside a character": {"a" + strings.Repeat("ü", 150), "a" + strings.Repeat("ü", 99)},
+		"NUL":                    {"F\x0012", "F12"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			rs := newFakeRoomStore()
+			r, c := integrityRoom(rs)
+			r.handleIntegrityEvent(context.Background(), c, integrityEnvelope(t, tc.in))
+			(<-r.async)(context.Background())
+			if got, want := rs.events()[0], "s:TAB_HIDDEN:"+tc.want; got != want {
+				t.Fatalf("stored %q, want %q", got, want)
+			}
+		})
 	}
 }

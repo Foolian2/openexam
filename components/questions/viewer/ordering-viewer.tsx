@@ -20,6 +20,10 @@ import {
 import { CSS } from "@dnd-kit/utilities"
 import { GripVertical, RotateCcw } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import {
+  ConfirmArrangementButton,
+  UnconfirmedHint,
+} from "@/components/questions/viewer/confirm-arrangement"
 import type {
   OrderingConfig,
   SanitizedOrderingConfig,
@@ -151,6 +155,8 @@ export function OrderingViewer({
     .map((id) => itemById.get(id))
     .filter((i): i is { id: string; text: string } => i !== undefined)
 
+  const unconfirmed = onChange !== undefined && !answer?.orderedIds?.length
+
   if (readOnly) {
     return (
       <div className="space-y-2">
@@ -174,6 +180,7 @@ export function OrderingViewer({
       <p className="text-xs text-muted-foreground">
         Ziehen (oder Pfeiltasten), um die Elemente in die richtige Reihenfolge
         zu bringen.
+        {unconfirmed && <UnconfirmedHint noun="Reihenfolge" />}
       </p>
       <DndContext
         sensors={sensors}
@@ -196,6 +203,12 @@ export function OrderingViewer({
           </div>
         </SortableContext>
       </DndContext>
+      {unconfirmed && (
+        <ConfirmArrangementButton
+          noun="Reihenfolge"
+          onConfirm={() => onChange({ orderedIds: rendered.map((i) => i.id) })}
+        />
+      )}
       {isDirty && (
         <Button
           variant="outline"

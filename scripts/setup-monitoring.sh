@@ -176,12 +176,19 @@ echo "Bringing up the monitoring stack..."
 # for them by their own distinct commands, so re-running either script never
 # duplicates the other's cron line.
 repo_dir="$(pwd)"
+# Same place as scripts/install-cron.sh: cron runs as this user, and a
+# redirect into /var/log fails before the script even starts.
+log_dir="$repo_dir/logs"
+mkdir -p "$log_dir"
+# $2 marks the /var/log line earlier versions installed, which is replaced.
 install_cron_line() {
-  local line="$1"
-  ( crontab -l 2>/dev/null | grep -vF "$line" || true; echo "$line" ) | crontab -
+  local line="$1" old="$2"
+  ( crontab -l 2>/dev/null | grep -vF -e "$line" -e "$old" || true; echo "$line" ) | crontab -
 }
-install_cron_line "0 4 * * * $repo_dir/scripts/pitr-backup.sh >> /var/log/openexam-pitr-backup.log 2>&1"
-install_cron_line "17 5 * * * $repo_dir/scripts/cert-expiry-metric.sh >> /var/log/openexam-cert-expiry.log 2>&1"
+install_cron_line "0 4 * * * $repo_dir/scripts/pitr-backup.sh >> $log_dir/openexam-pitr-backup.log 2>&1" \
+  " $repo_dir/scripts/pitr-backup.sh >> /var/log/openexam-pitr-backup.log"
+install_cron_line "17 5 * * * $repo_dir/scripts/cert-expiry-metric.sh >> $log_dir/openexam-cert-expiry.log 2>&1" \
+  " $repo_dir/scripts/cert-expiry-metric.sh >> /var/log/openexam-cert-expiry.log"
 
 cat <<EOF
 
@@ -199,6 +206,7 @@ Monitoring stack is up. Dashboards are internal-only — reach them via SSH tunn
                 DSN — see DEPLOYMENT.md — and redeploy: ./scripts/deploy.sh)
 
 The PITR cron runs daily at 4am and skips when WALG_STORAGE_BACKEND=disabled.
+Its log and the certificate check's are in $log_dir/.
 Run a restore drill before you need one for real — DEPLOYMENT.md's
 "Point-in-time recovery" section has the procedure.
 EOF

@@ -1,5 +1,6 @@
 import { z } from "zod"
 import { FILE_KEY_RE } from "@/lib/answer-file-key"
+import { hasUnstorableText } from "@/lib/storable-text"
 
 // Ids are client-echoed opaque strings; cap sizes so a malicious client
 // can't store unbounded payloads through the autosave endpoint.
@@ -59,17 +60,21 @@ const orderingAnswerSchema = z.object({
   orderedIds: z.array(idSchema).max(200),
 })
 
-export const answerContentSchema = z.discriminatedUnion("type", [
-  mcAnswerSchema,
-  freeTextAnswerSchema,
-  fillBlankAnswerSchema,
-  fileUploadAnswerSchema,
-  matchingAnswerSchema,
-  codeAnswerSchema,
-  trueFalseAnswerSchema,
-  shortAnswerAnswerSchema,
-  orderingAnswerSchema,
-])
+export const answerContentSchema = z
+  .discriminatedUnion("type", [
+    mcAnswerSchema,
+    freeTextAnswerSchema,
+    fillBlankAnswerSchema,
+    fileUploadAnswerSchema,
+    matchingAnswerSchema,
+    codeAnswerSchema,
+    trueFalseAnswerSchema,
+    shortAnswerAnswerSchema,
+    orderingAnswerSchema,
+  ])
+  .refine((content) => !hasUnstorableText(content), {
+    message: "Antwort enthält ungültige Zeichen",
+  })
 
 export const submitAnswerSchema = z.object({
   questionId: z.string().cuid(),

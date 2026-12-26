@@ -69,7 +69,8 @@ export const STORAGE_INVENTORY: StorageEntry[] = [
     kind: "localStorage",
     purpose:
       "Zwischenspeicher für Prüfungsantworten, damit bei Verbindungsabbruch oder Absturz nichts verloren geht. Getrennt je Browserfenster, damit ein übernommenes Fenster keine neueren Antworten überschreibt.",
-    duration: "Bis die Antworten beim Server angekommen sind",
+    duration:
+      "Bis die Antworten beim Server angekommen sind, spätestens beim nächsten Öffnen des Schüler-Dashboards nach der Abgabe",
   },
   {
     names: ["openexam.examTabId"],

@@ -47,14 +47,39 @@ export interface AnswerBufferOptions {
 }
 
 export interface AnswerBuffer<T = unknown> {
-  enqueue(questionId: string, content: T): void
+  /**
+   * `editSeq` orders this edit against saved answers and other tabs' edits;
+   * take it from the sequence that numbers the saves (lib/answer-seq.ts).
+   */
+  enqueue(questionId: string, content: T, editSeq: number): void
+  /**
+   * The place of a pending edit in the save order, or undefined if `content`
+   * is not pending (any more) or comes from a record without one. Every save
+   * of an edit, retries included, must carry this number: a later one would
+   * let an old edit outrank an answer given after it.
+   */
+  editSeqOf(questionId: string, content: T): number | undefined
   entries(): Array<[string, T]>
   get(questionId: string): T | undefined
   discardIfMatch(questionId: string, content: T): void
   discard(questionId: string): void
   persistNow(): void
   clearAll(): void
-  replay(load: (pending: Array<[string, T]>) => void): void
+  /**
+   * For a confirmed submission: removes this session's detached records and
+   * replaced markers, which nothing can deliver any more. Base records stay.
+   * Does nothing in a replaced tab.
+   */
+  discardDetached(): void
+  /**
+   * Loads the stored edits. An edit older than the answer the server holds
+   * (`savedSeqs`: clientSeq by question) is dropped: that question was
+   * answered again since, in another tab or on another device.
+   */
+  replay(
+    load: (pending: Array<[string, T]>) => void,
+    savedSeqs?: ReadonlyMap<string, number>
+  ): void
   /**
    * Flags this tab as replaced. From then on its edits persist under a
    * detached key, so the base record keeps exactly the pre-takeover edits
@@ -80,6 +105,11 @@ const REPLACED_SUFFIX = ":replaced"
 // which the new owner may still adopt, while post-takeover edits never
 // overwrite the owner's answers.
 const DETACHED_SUFFIX = ":detached"
+
+// Stored inside an answer's content, and removed again when it is read. Not a
+// record entry of its own: an older version of this code would replay that as
+// the answer to a question, while an unknown content field is ignored.
+const EDIT_SEQ_FIELD = "editSeq"
 
 // Fraction of retryIntervalMs the retry period is scattered over, so
 // `random() === 0.5` reproduces the nominal interval exactly.
@@ -107,6 +137,7 @@ export function createAnswerBuffer<T = unknown>(
   // Once replaced, this tab writes to a detached record: the base record
   // keeps exactly the pre-takeover edits for the new owner to adopt.
   let replaced = false
+  let markerStored = false
   const writeKeyOf = () => (replaced ? `${keyOf()}${DETACHED_SUFFIX}` : keyOf())
   const debounceMs = options.debounceMs ?? 800
   const retryIntervalMs = options.retryIntervalMs ?? 10_000
@@ -115,24 +146,82 @@ export function createAnswerBuffer<T = unknown>(
   const attemptTimeoutMs = options.attemptTimeoutMs ?? retryIntervalMs * 3
 
   const record = new Map<string, T>()
+  const editSeqs = new Map<string, number>()
   const debounceTimers = new Map<string, ReturnType<typeof setTimeout>>()
   let hydrated = false
+  let edited = false
+  // Records of other tabs whose answers hydrate() took over. Removed only
+  // once this tab's own record is written: until then they are the only
+  // copies that survive a crash. Removed as soon as it is, because a leftover
+  // would replay stale answers over newer ones on a later load.
+  let adoptedKeys: string[] = []
   let retryTimer: ReturnType<typeof setTimeout> | null = null
   let retryRunning = false
   let failedCycles = 0
 
+  function setEntry(questionId: string, content: T, editSeq?: number) {
+    record.set(questionId, content)
+    if (editSeq === undefined) editSeqs.delete(questionId)
+    else editSeqs.set(questionId, editSeq)
+  }
+
+  function removeEntry(questionId: string): boolean {
+    editSeqs.delete(questionId)
+    return record.delete(questionId)
+  }
+
+  function serialize(): string {
+    return JSON.stringify(
+      Object.fromEntries(
+        Array.from(record, ([questionId, content]) => {
+          const editSeq = editSeqs.get(questionId)
+          return [
+            questionId,
+            editSeq === undefined
+              ? content
+              : { ...content, [EDIT_SEQ_FIELD]: editSeq },
+          ]
+        })
+      )
+    )
+  }
+
   function persistNow() {
+    // Nothing loaded and nothing edited (the page failed to load, or is left
+    // before it did): the stored answers are unknown here, not delivered.
+    if (!hydrated && !edited) return
     try {
+      // Someone removed this replaced tab's marker: the session is submitted
+      // and its records were cleared. Don't leave new ones behind.
+      if (
+        replaced &&
+        markerStored &&
+        options.storage.getItem(replacedKeyOf()) === null
+      )
+        return
       const key = writeKeyOf()
       if (record.size === 0) options.storage.removeItem(key)
-      else
-        options.storage.setItem(key, JSON.stringify(Object.fromEntries(record)))
+      else {
+        // Never a detached record without its marker: storage may have been
+        // full when markReplaced() tried to write it.
+        if (replaced) {
+          options.storage.setItem(replacedKeyOf(), "1")
+          markerStored = true
+        }
+        options.storage.setItem(key, serialize())
+      }
+      // The detached record is no substitute: the new owner can't adopt it.
+      if (replaced) return
+      // A replaced tab's marker stays: that tab may still be open and write
+      // its detached record later. Only its own reclaim lifts the marker.
+      for (const adopted of adoptedKeys) options.storage.removeItem(adopted)
+      adoptedKeys = []
     } catch {
       // Storage full/unavailable — autosave via network still applies.
     }
   }
 
-  function readRecord(recordKey: string): Array<[string, T]> {
+  function readRecord(recordKey: string): Array<[string, T, number?]> {
     try {
       const raw = options.storage.getItem(recordKey)
       if (raw === null) return []
@@ -142,13 +231,31 @@ export function createAnswerBuffer<T = unknown>(
         typeof parsed === "object" &&
         !Array.isArray(parsed)
       )
-        return Object.entries(parsed) as Array<[string, T]>
+        return Object.entries(parsed).map(([questionId, stored]) => {
+          if (typeof stored?.[EDIT_SEQ_FIELD] !== "number")
+            return [questionId, stored]
+          const { [EDIT_SEQ_FIELD]: editSeq, ...content } = stored
+          return [questionId, content, editSeq]
+        })
     } catch {
       // Storage inaccessible (disabled, SecurityError in private browsing,
       // etc.) or a corrupt record — degrade to an empty buffer instead of
       // crashing the load.
     }
     return []
+  }
+
+  // Every stored key of this session, any tab's; needs key enumeration.
+  function sessionKeys(): string[] {
+    const { storage } = options
+    const keys: string[] = []
+    if (storage.key === undefined) return keys
+    for (let i = 0; i < (storage.length ?? 0); i++) {
+      const k = storage.key(i)
+      if (k !== null && (k === sessionKey || k.startsWith(`${sessionKey}:`)))
+        keys.push(k)
+    }
+    return keys
   }
 
   // Records of this session's other tabs that can be adopted: a tab that
@@ -189,23 +296,26 @@ export function createAnswerBuffer<T = unknown>(
     if (hydrated) return
     hydrated = true
     const orphans = orphanedKeys()
-    for (const orphan of orphans)
-      for (const [questionId, content] of readRecord(orphan))
-        record.set(questionId, content)
-    // This tab's own edits are the newest local state and win.
-    for (const [questionId, content] of readRecord(keyOf()))
-      record.set(questionId, content)
-    if (orphans.length === 0) return
-    persistNow()
-    try {
-      for (const orphan of orphans) {
-        options.storage.removeItem(orphan)
-        // Adopted a replaced tab's pre-takeover record; its marker goes too.
-        options.storage.removeItem(`${orphan}${REPLACED_SUFFIX}`)
+    // The latest edit of a question wins. Where a record does not tell, this
+    // tab's own do, so they are read last; after a reclaim the detached one is
+    // newer than the base.
+    const ownDetached = `${keyOf()}${DETACHED_SUFFIX}`
+    const sources = [
+      ...orphans.filter((k) => k !== ownDetached),
+      keyOf(),
+      ...orphans.filter((k) => k === ownDetached),
+    ]
+    for (const source of sources)
+      for (const [questionId, content, editSeq] of readRecord(source)) {
+        // A record without an order predates the ordered ones.
+        const known = editSeqs.get(questionId)
+        if (known !== undefined && (editSeq === undefined || editSeq < known))
+          continue
+        setEntry(questionId, content, editSeq)
       }
-    } catch {
-      // Adopted entries are persisted under this tab's key either way.
-    }
+    if (orphans.length === 0) return
+    adoptedKeys = orphans
+    persistNow()
   }
 
   function schedulePersist(questionId: string) {
@@ -222,7 +332,7 @@ export function createAnswerBuffer<T = unknown>(
     // A newer edit may have landed in the buffer while the save was in
     // flight — only clear it if it still holds what we just saved.
     if (record.get(questionId) === content) {
-      record.delete(questionId)
+      removeEntry(questionId)
       persistNow()
     }
   }
@@ -290,9 +400,15 @@ export function createAnswerBuffer<T = unknown>(
   }
 
   return {
-    enqueue(questionId: string, content: T) {
-      record.set(questionId, content)
+    enqueue(questionId: string, content: T, editSeq: number) {
+      edited = true
+      setEntry(questionId, content, editSeq)
       schedulePersist(questionId)
+    },
+    editSeqOf(questionId: string, content: T) {
+      return record.get(questionId) === content
+        ? editSeqs.get(questionId)
+        : undefined
     },
     entries() {
       return Array.from(record.entries())
@@ -302,11 +418,12 @@ export function createAnswerBuffer<T = unknown>(
     },
     discardIfMatch,
     discard(questionId: string) {
-      if (record.delete(questionId)) persistNow()
+      if (removeEntry(questionId)) persistNow()
     },
     persistNow,
     clearAll() {
       record.clear()
+      editSeqs.clear()
       persistNow()
       // After a confirmed submission no tab of this session ever replays
       // again, so remove EVERY record of the session — this tab's, other
@@ -315,16 +432,7 @@ export function createAnswerBuffer<T = unknown>(
       try {
         const { storage } = options
         if (storage.key !== undefined) {
-          const doomed: string[] = []
-          for (let i = 0; i < (storage.length ?? 0); i++) {
-            const k = storage.key(i)
-            if (
-              k !== null &&
-              (k === sessionKey || k.startsWith(`${sessionKey}:`))
-            )
-              doomed.push(k)
-          }
-          for (const k of doomed) storage.removeItem(k)
+          for (const k of sessionKeys()) storage.removeItem(k)
         } else {
           storage.removeItem(keyOf())
           storage.removeItem(replacedKeyOf())
@@ -333,20 +441,41 @@ export function createAnswerBuffer<T = unknown>(
         // Nothing to clear.
       }
     },
-    replay(load: (pending: Array<[string, T]>) => void) {
+    discardDetached() {
+      if (replaced) return
+      try {
+        const keys = sessionKeys()
+        // Records first: a marker must not go while its record may remain.
+        for (const suffix of [DETACHED_SUFFIX, REPLACED_SUFFIX])
+          for (const k of keys)
+            if (k.endsWith(suffix)) options.storage.removeItem(k)
+      } catch {
+        // Storage unavailable — must not disturb the submission.
+      }
+    },
+    replay(load, savedSeqs) {
       hydrate()
+      let dropped = false
+      for (const [questionId, editSeq] of editSeqs) {
+        const saved = savedSeqs?.get(questionId)
+        if (saved !== undefined && saved > editSeq)
+          dropped = removeEntry(questionId) || dropped
+      }
+      if (dropped) persistNow()
       load(Array.from(record.entries()))
     },
     markReplaced() {
       replaced = true
       try {
         options.storage.setItem(replacedKeyOf(), "1")
+        markerStored = true
       } catch {
         // The in-memory flag still detaches this tab's writes.
       }
     },
     clearReplaced() {
       replaced = false
+      markerStored = false
       try {
         options.storage.removeItem(replacedKeyOf())
       } catch {
@@ -402,4 +531,9 @@ export function createLocalAnswerBuffer<T = unknown>(
     removeItem: () => {},
   }
   return createAnswerBuffer<T>({ sessionId, storage, tabId })
+}
+
+/** Removes every local record of a submitted session, whichever tab wrote it. */
+export function clearSessionAnswers(sessionId: string): void {
+  createLocalAnswerBuffer(sessionId).clearAll()
 }
