@@ -6,6 +6,12 @@ All notable changes to OpenExam are documented here. The format follows
 
 ## [Unreleased]
 
+### Security
+
+- Update pnpm from 12.3.4 to 12.30.1 (GHSA-jg5c-8mvg-5wph), `domutils` to 4.1.2
+  (GHSA-67qx-9g9r-35qr, GHSA-42h4-gpjh-8xhf) and `postcss-selector-parser` to
+  7.2.1. Building from source now needs pnpm 12.30.1.
+
 ## [1.1.0] - 2026-12-22
 
 > **After upgrading:** re-run `scripts/setup-monitoring.sh` if you use the

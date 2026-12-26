@@ -35,7 +35,7 @@ Dev data is disposable, so reset rather than upgrading it:
 re-run `pnpm exec prisma migrate dev`. (Production is a different matter entirely — see
 `DEPLOYMENT.md`'s "Major Postgres version upgrade".)
 
-- **Node 26**, **pnpm 12.3.4** (pinned via `packageManager` in `package.json` — use `corepack
+- **Node 26**, **pnpm 12.30.1** (pinned via `packageManager` in `package.json` — use `corepack
   enable` or match the version manually).
 - **Go 1.27** for `ws-backend/` (only needed if you're touching the WebSocket server).
 
