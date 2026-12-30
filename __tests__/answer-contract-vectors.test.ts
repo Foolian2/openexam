@@ -8,6 +8,8 @@ interface AnswerVector {
   name: string
   type: string
   content: unknown
+  /** What is persisted, where that differs from `content`. */
+  stored?: unknown
   sessionId: string
   questionId: string
   schemaValid: boolean
@@ -25,7 +27,7 @@ interface AnswerVectorFixture {
  * (lib/validators/answer.ts) and the Go validator (answer_validation.go)
  * cannot drift apart without one of these two suites going red.
  *
- * schemaValid mirrors Go's validAnswerContent: the content must parse against
+ * schemaValid mirrors Go's cleanAnswerContent: the content must parse against
  * answerContentSchema *and* its type must match the question's expected type
  * (the fixture's `type` field) — Go rejects a content whose type differs from
  * the question type, and the zod schema alone cannot see the question.
@@ -83,6 +85,17 @@ describe("shared answer contract vectors", () => {
       // A vector is accepted end-to-end iff both checks pass.
       expect(schemaOk && (ownershipOk ?? true)).toBe(
         schemaValid && ownershipValid
+      )
+    }
+  )
+})
+
+describe("what is persisted", () => {
+  it.each(fixture.vectors.filter((v) => v.schemaValid))(
+    "$name",
+    ({ content, stored }) => {
+      expect(answerContentSchema.parse(content)).toStrictEqual(
+        stored ?? content
       )
     }
   )

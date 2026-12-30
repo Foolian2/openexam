@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -55,7 +56,7 @@ func TestValidAnswerContent(t *testing.T) {
 		// __tests__/answer-contract-vectors.test.ts: the shared fixture is static
 		// JSON and deliberately excludes count/length limits, so each side pins
 		// its own boundaries here to keep the 200-item and 30000-char caps in
-		// answerContentSchema (lib/validators/answer.ts) and validAnswerContent in
+		// answerContentSchema (lib/validators/answer.ts) and cleanAnswerContent in
 		// sync.
 		{
 			"rejects a MULTIPLE_CHOICE with more than 200 option ids",
@@ -76,8 +77,8 @@ func TestValidAnswerContent(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := validAnswerContent(json.RawMessage(tt.content), tt.expected, "sess1", "q1"); got != tt.valid {
-				t.Fatalf("validAnswerContent() = %v, want %v", got, tt.valid)
+			if _, got := cleanAnswerContent(json.RawMessage(tt.content), tt.expected, "sess1", "q1"); got != tt.valid {
+				t.Fatalf("cleanAnswerContent() valid = %v, want %v", got, tt.valid)
 			}
 		})
 	}
@@ -105,6 +106,7 @@ type answerVector struct {
 	Name           string          `json:"name"`
 	Type           string          `json:"type"`
 	Content        json.RawMessage `json:"content"`
+	Stored         json.RawMessage `json:"stored"`
 	SessionID      string          `json:"sessionId"`
 	QuestionID     string          `json:"questionId"`
 	SchemaValid    bool            `json:"schemaValid"`
@@ -139,12 +141,45 @@ func TestAnswerContractVectors(t *testing.T) {
 	for _, v := range fixture.Vectors {
 		t.Run(v.Name, func(t *testing.T) {
 			want := v.SchemaValid && v.OwnershipValid
-			if got := validAnswerContent(v.Content, v.Type, v.SessionID, v.QuestionID); got != want {
+			cleaned, got := cleanAnswerContent(v.Content, v.Type, v.SessionID, v.QuestionID)
+			if got != want {
 				t.Fatalf(
-					"validAnswerContent() = %v, want %v (schemaValid=%v ownershipValid=%v)",
+					"cleanAnswerContent() valid = %v, want %v (schemaValid=%v ownershipValid=%v)",
 					got, want, v.SchemaValid, v.OwnershipValid,
 				)
 			}
+			if !want {
+				return
+			}
+			stored := v.Stored
+			if stored == nil {
+				stored = v.Content
+			}
+			if !sameJSON(t, cleaned, stored) {
+				t.Fatalf("cleanAnswerContent() = %s, want %s", cleaned, stored)
+			}
 		})
+	}
+}
+
+func sameJSON(t *testing.T, a, b []byte) bool {
+	t.Helper()
+	var x, y any
+	if err := json.Unmarshal(a, &x); err != nil {
+		t.Fatalf("unmarshal %s: %v", a, err)
+	}
+	if err := json.Unmarshal(b, &y); err != nil {
+		t.Fatalf("unmarshal %s: %v", b, err)
+	}
+	return reflect.DeepEqual(x, y)
+}
+
+// Rich text is mostly markup, so escaping it for HTML would multiply the size
+// of what is buffered.
+func TestCleanAnswerContentKeepsMarkupUnescaped(t *testing.T) {
+	raw := `{"type":"FREE_TEXT","text":"<p>a &amp; b</p>"}`
+	cleaned, ok := cleanAnswerContent(json.RawMessage(raw), "FREE_TEXT", "s", "q")
+	if !ok || !strings.Contains(string(cleaned), `"<p>a &amp; b</p>"`) {
+		t.Fatalf("cleanAnswerContent() = %s, %v", cleaned, ok)
 	}
 }

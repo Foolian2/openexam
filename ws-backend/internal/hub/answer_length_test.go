@@ -24,8 +24,8 @@ func TestAnswerLengthCountsLikeTheRestValidator(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got := validAnswerContent(raw, "SHORT_ANSWER", "s", "q"); got != tc.want {
-				t.Errorf("validAnswerContent = %v, want %v", got, tc.want)
+			if _, got := cleanAnswerContent(raw, "SHORT_ANSWER", "s", "q"); got != tc.want {
+				t.Errorf("cleanAnswerContent valid = %v, want %v", got, tc.want)
 			}
 		})
 	}
@@ -33,7 +33,7 @@ func TestAnswerLengthCountsLikeTheRestValidator(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !validAnswerContent(ids, "ORDERING", "s", "q") {
+	if _, ok := cleanAnswerContent(ids, "ORDERING", "s", "q"); !ok {
 		t.Error("an id of 128 two-byte characters was rejected")
 	}
 }

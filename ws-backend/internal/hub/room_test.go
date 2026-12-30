@@ -134,7 +134,9 @@ type fakeBuffer struct {
 	mu    sync.Mutex
 	saved []string // "sessionId:questionId"
 	metas []store.AnswerMeta
-	err   error
+	// contents holds what was handed to the buffer, in save order.
+	contents []json.RawMessage
+	err      error
 	// onSave, when set, runs before the save is recorded (outside mu).
 	onSave func(questionID string)
 }
@@ -150,6 +152,7 @@ func (f *fakeBuffer) SaveAnswer(ctx context.Context, examID, sessionID, question
 	}
 	f.saved = append(f.saved, sessionID+":"+questionID)
 	f.metas = append(f.metas, meta)
+	f.contents = append(f.contents, content)
 	return nil
 }
 
@@ -384,6 +387,31 @@ func TestRoom_AnswerSave_Acks(t *testing.T) {
 	defer buf.mu.Unlock()
 	if len(buf.saved) != 1 || buf.saved[0] != "sess-1:q-1" {
 		t.Fatalf("got saved %v, want [sess-1:q-1]", buf.saved)
+	}
+}
+
+func TestRoom_AnswerSave_BuffersOnlyContractFields(t *testing.T) {
+	buf := &fakeBuffer{}
+	room, _ := newTestRoom(t, newFakeRoomStore(), buf, &fakeFlusher{}, time.Minute)
+	ts := newTestServer(t, room)
+
+	conn := dial(t, wsURL(ts.srv.URL, "/ws/exam/x?session=sess-1"))
+	readEnvelope(t, conn) // timer:sync
+
+	msg, _ := protocol.Encode(protocol.TypeAnswerSave, "req-1", protocol.AnswerSaveData{
+		QuestionID: "q-1", Content: json.RawMessage(`{"type":"FREE_TEXT","text":"hi","note":[1]}`),
+	})
+	if err := conn.Write(context.Background(), ws.MessageText, msg); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	if env := readEnvelope(t, conn); env.Type != protocol.TypeAnswerAck {
+		t.Fatalf("got type %q, want answer:ack", env.Type)
+	}
+
+	buf.mu.Lock()
+	defer buf.mu.Unlock()
+	if len(buf.contents) != 1 || !sameJSON(t, buf.contents[0], []byte(`{"type":"FREE_TEXT","text":"hi"}`)) {
+		t.Fatalf("buffered %s, want only type and text", buf.contents)
 	}
 }
 
