@@ -1,5 +1,5 @@
 {
-  "_comment": "Shared answer-contract fixture pinning TS (lib/validators/answer.ts answerContentSchema + lib/answer-file-key.ts) and Go (ws-backend/internal/hub/answer_validation.go) to identical accept/reject behavior. Precedent: testdata/seb-token-vectors.json. schemaValid = the zod schema / Go validAnswerContent field checks AND the content's type matching the vector's expected 'type'; ownershipValid = the fileKeyBelongsTo check as both sides implement it (TS: route-level; Go: inside validAnswerContent). A vector is accepted end-to-end iff schemaValid && ownershipValid. NOTE: Go's 52KB envelope cap is transport-level and deliberately not represented here; count/length boundary cases (e.g. 201-item arrays, 10001-char text) are likewise kept out — each side's tests cover those with hardcoded boundaries, so every vector here must be decidable from its static content alone.",
+  "_comment": "Shared answer-contract fixture pinning TS (lib/validators/answer.ts answerContentSchema + lib/answer-file-key.ts) and Go (ws-backend/internal/hub/answer_validation.go) to identical accept/reject behavior. Precedent: testdata/seb-token-vectors.json. schemaValid = the zod schema / Go cleanAnswerContent field checks AND the content's type matching the vector's expected 'type'; ownershipValid = the fileKeyBelongsTo check as both sides implement it (TS: route-level; Go: inside cleanAnswerContent). A vector is accepted end-to-end iff schemaValid && ownershipValid. 'stored' is what both sides persist for an accepted vector when that differs from its content. NOTE: Go's 52KB envelope cap is transport-level and deliberately not represented here; count/length boundary cases (e.g. 201-item arrays, 10001-char text) are likewise kept out — each side's tests cover those with hardcoded boundaries, so every vector here must be decidable from its static content alone.",
   "fileNamePattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\\.[a-z0-9]{1,16}$",
   "vectors": [
     {
@@ -282,6 +282,59 @@
       "name": "literal backslash-u0000 text",
       "type": "FREE_TEXT",
       "content": { "type": "FREE_TEXT", "text": "\\u0000 \\ud83d" },
+      "sessionId": "sess1",
+      "questionId": "q1",
+      "schemaValid": true,
+      "ownershipValid": true
+    },
+    {
+      "name": "fields outside the contract are dropped",
+      "type": "FREE_TEXT",
+      "content": {
+        "type": "FREE_TEXT",
+        "text": "a < b",
+        "note": [1, { "x": 2 }]
+      },
+      "stored": { "type": "FREE_TEXT", "text": "a < b" },
+      "sessionId": "sess1",
+      "questionId": "q1",
+      "schemaValid": true,
+      "ownershipValid": true
+    },
+    {
+      "name": "fields outside the contract are dropped from blanks",
+      "type": "FILL_IN_THE_BLANK",
+      "content": {
+        "type": "FILL_IN_THE_BLANK",
+        "blanks": [
+          { "id": "b1", "value": "x", "note": 1 },
+          { "id": "b2", "value": "y" }
+        ]
+      },
+      "stored": {
+        "type": "FILL_IN_THE_BLANK",
+        "blanks": [
+          { "id": "b1", "value": "x" },
+          { "id": "b2", "value": "y" }
+        ]
+      },
+      "sessionId": "sess1",
+      "questionId": "q1",
+      "schemaValid": true,
+      "ownershipValid": true
+    },
+    {
+      "name": "fields outside the contract are dropped from matches",
+      "type": "MATCHING",
+      "content": {
+        "type": "MATCHING",
+        "matches": [{ "leftId": "l1", "rightId": "r1", "note": 1 }],
+        "note": 1
+      },
+      "stored": {
+        "type": "MATCHING",
+        "matches": [{ "leftId": "l1", "rightId": "r1" }]
+      },
       "sessionId": "sess1",
       "questionId": "q1",
       "schemaValid": true,

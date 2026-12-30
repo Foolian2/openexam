@@ -347,7 +347,7 @@ func (f *Flusher) flushExam(ctx context.Context, examID string) error {
 // every flush and keep the whole exam's answers out of Postgres. Splitting in
 // halves finds it in a few round trips. The refused answer is dropped from the
 // buffer like a malformed entry: it would fail every future tick too. This is
-// the backstop; hub.validAnswerContent is meant to reject such content first.
+// the backstop; hub.cleanAnswerContent is meant to reject such content first.
 func (f *Flusher) writeAnswers(ctx context.Context, examID string, answers []AnswerUpsert) error {
 	err := f.store.FlushAnswers(ctx, answers)
 	if err == nil || !isUnstorable(err) {

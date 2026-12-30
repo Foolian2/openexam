@@ -6,6 +6,17 @@ All notable changes to OpenExam are documented here. The format follows
 
 ## [Unreleased]
 
+### Security
+
+- Store only the fields that belong to an answer when it is saved over the
+  WebSocket, as the REST route already does. A migration removes any other
+  fields from answers that are already stored.
+
+### Fixed
+
+- Print an exam regardless of how deeply the stored content of an answer is
+  nested.
+
 ## [1.1.1] - 2026-12-26
 
 ### Security

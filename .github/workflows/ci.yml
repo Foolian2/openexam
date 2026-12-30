@@ -383,6 +383,14 @@ jobs:
         env:
           TEST_DATABASE_URL: ${{ env.DATABASE_URL }}
 
+      - name: Answer data migration against Postgres
+        run: |
+          # Same silent-skip hazard as the suites above.
+          test -n "$TEST_DATABASE_URL"
+          pnpm exec vitest run __tests__/answer-contract-migration-sql.test.ts
+        env:
+          TEST_DATABASE_URL: ${{ env.DATABASE_URL }}
+
       - name: Cache Next.js build cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:

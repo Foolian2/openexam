@@ -704,11 +704,13 @@ func (r *Room) handleAnswerSave(ctx context.Context, c *Client, env protocol.Env
 		return
 	}
 	questionType, exists := st.questionTypes[data.QuestionID]
-	if !exists || !validAnswerContent(data.Content, questionType, c.sessionID, data.QuestionID) ||
+	content, valid := cleanAnswerContent(data.Content, questionType, c.sessionID, data.QuestionID)
+	if !exists || !valid ||
 		(data.ClientSeq != nil && (*data.ClientSeq <= 0 || *data.ClientSeq > protocol.MaxClientSeq)) {
 		c.enqueue(mustEncode(protocol.TypeAnswerError, env.ID, protocol.AnswerErrorData{Code: "INVALID_ANSWER"}))
 		return
 	}
+	data.Content = content
 
 	// Room state and Redis pub/sub are hints only: the control event that
 	// marks a session locked can be dropped, and unlock clears lockedAt. The

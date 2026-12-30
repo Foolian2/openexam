@@ -770,7 +770,7 @@ func monitorHandler(cfg *config.Config, log *slog.Logger, st *store.Store, h *hu
 }
 
 // readLimitBytes bounds a whole WS frame, so it must stay comfortably above
-// the 64 KiB raw answer cap in hub.validAnswerContent: the frame also carries
+// the 64 KiB raw answer cap in hub.cleanAnswerContent: the frame also carries
 // the message envelope and JSON escaping of the answer body. If the two were
 // equal, an oversized answer would trip the read limit and kill the student's
 // connection mid-exam instead of being rejected cleanly by validation.

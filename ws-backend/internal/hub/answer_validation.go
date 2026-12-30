@@ -1,6 +1,7 @@
 package hub
 
 import (
+	"bytes"
 	"encoding/json"
 	"regexp"
 	"strconv"
@@ -28,57 +29,77 @@ func fileKeyBelongsTo(fileKey, sessionID, questionID string) bool {
 		fileNameRe.MatchString(parts[3])
 }
 
-// validAnswerContent mirrors the REST answer payload limits. It intentionally
-// accepts additional object keys like Zod's default object parsing does, while
-// enforcing the type and every persisted field's shape and size. The raw cap
-// (64 KiB) leaves headroom for JSON escaping of the largest rich-text answers.
-func validAnswerContent(raw json.RawMessage, expectedType, sessionID, questionID string) bool {
+// cleanAnswerContent validates an answer against the REST payload limits and
+// returns the content to persist, or false if it must be refused. Like Zod's
+// default object parsing on the REST path, it tolerates fields outside the
+// contract but drops them, at every level: only the returned content may be
+// stored, never raw. The raw cap (64 KiB) leaves headroom for JSON escaping of
+// the largest rich-text answers.
+func cleanAnswerContent(raw json.RawMessage, expectedType, sessionID, questionID string) (json.RawMessage, bool) {
 	if len(raw) == 0 || len(raw) > 64*1024 {
-		return false
+		return nil, false
 	}
 	var value map[string]json.RawMessage
 	if json.Unmarshal(raw, &value) != nil || !storableJSON(raw) {
-		return false
+		return nil, false
 	}
 	typeName, ok := stringField(value, "type", 32)
 	if !ok || typeName != expectedType {
-		return false
+		return nil, false
 	}
 
+	clean := map[string]any{"type": typeName}
 	switch expectedType {
 	case "MULTIPLE_CHOICE":
-		return stringSlice(value["selectedOptionIds"], 200, 128)
+		clean["selectedOptionIds"], ok = stringSlice(value["selectedOptionIds"], 200, 128)
 	case "FREE_TEXT":
-		return hasStringField(value, "text", 30000)
+		clean["text"], ok = stringField(value, "text", 30000)
 	case "FILL_IN_THE_BLANK":
-		return objectsWithStrings(value["blanks"], 200, map[string]int{"id": 128, "value": 2000})
+		clean["blanks"], ok = objectsWithStrings(value["blanks"], 200, map[string]int{"id": 128, "value": 2000})
 	case "FILE_UPLOAD":
-		fileKey, ok := stringField(value, "fileKey", 512)
+		var fileKey string
+		fileKey, ok = stringField(value, "fileKey", 512)
 		if !ok || !fileKeyBelongsTo(fileKey, sessionID, questionID) {
-			return false
+			return nil, false
 		}
-		return hasStringField(value, "fileName", 255)
+		clean["fileKey"] = fileKey
+		clean["fileName"], ok = stringField(value, "fileName", 255)
 	case "MATCHING":
-		return objectsWithStrings(value["matches"], 200, map[string]int{"leftId": 128, "rightId": 128})
+		clean["matches"], ok = objectsWithStrings(value["matches"], 200, map[string]int{"leftId": 128, "rightId": 128})
 	case "CODE":
-		return hasStringField(value, "code", 50000) && hasStringField(value, "language", 50)
+		if clean["code"], ok = stringField(value, "code", 50000); !ok {
+			return nil, false
+		}
+		clean["language"], ok = stringField(value, "language", 50)
 	case "TRUE_FALSE":
 		var selected *bool
-		return json.Unmarshal(value["selected"], &selected) == nil && selected != nil
+		ok = json.Unmarshal(value["selected"], &selected) == nil && selected != nil
+		clean["selected"] = selected
 	case "SHORT_ANSWER":
-		return hasStringField(value, "text", 1000)
+		clean["text"], ok = stringField(value, "text", 1000)
 	case "ORDERING":
-		return stringSlice(value["orderedIds"], 200, 128)
+		clean["orderedIds"], ok = stringSlice(value["orderedIds"], 200, 128)
 	default:
-		return false
+		return nil, false
 	}
+	if !ok {
+		return nil, false
+	}
+
+	// Not json.Marshal: it escapes <, > and &, which rich text is full of.
+	var out bytes.Buffer
+	enc := json.NewEncoder(&out)
+	enc.SetEscapeHTML(false)
+	if enc.Encode(clean) != nil {
+		return nil, false
+	}
+	return bytes.TrimSpace(out.Bytes()), true
 }
 
 // storableJSON reports whether Postgres can store raw as jsonb. NUL escapes,
 // unpaired surrogate escapes and invalid UTF-8 all pass json.Unmarshal (which
-// quietly replaces the last two) but make the INSERT fail. It checks the raw
-// bytes because those are what gets persisted, extra object keys included.
-// raw must already be valid JSON. Mirrors lib/storable-text.ts.
+// quietly replaces the last two) but would fail the INSERT or change the
+// answer. It checks the raw bytes because decoding hides the difference. raw must already be valid JSON. Mirrors lib/storable-text.ts.
 func storableJSON(raw []byte) bool {
 	if !utf8.Valid(raw) {
 		return false
@@ -142,35 +163,35 @@ func stringField(value map[string]json.RawMessage, key string, max int) (string,
 	return *field, true
 }
 
-func hasStringField(value map[string]json.RawMessage, key string, max int) bool {
-	_, ok := stringField(value, key, max)
-	return ok
-}
-
-func stringSlice(raw json.RawMessage, maxItems, maxItemLength int) bool {
+func stringSlice(raw json.RawMessage, maxItems, maxItemLength int) ([]string, bool) {
 	var values *[]string
 	if json.Unmarshal(raw, &values) != nil || values == nil || len(*values) > maxItems {
-		return false
+		return nil, false
 	}
 	for _, value := range *values {
 		if textLength(value) > maxItemLength {
-			return false
+			return nil, false
 		}
 	}
-	return true
+	return *values, true
 }
 
-func objectsWithStrings(raw json.RawMessage, maxItems int, fields map[string]int) bool {
+// objectsWithStrings returns the list with only the given fields in each item.
+func objectsWithStrings(raw json.RawMessage, maxItems int, fields map[string]int) ([]map[string]string, bool) {
 	var values *[]map[string]json.RawMessage
 	if json.Unmarshal(raw, &values) != nil || values == nil || len(*values) > maxItems {
-		return false
+		return nil, false
 	}
-	for _, value := range *values {
+	items := make([]map[string]string, len(*values))
+	for i, value := range *values {
+		items[i] = make(map[string]string, len(fields))
 		for field, max := range fields {
-			if !hasStringField(value, field, max) {
-				return false
+			text, ok := stringField(value, field, max)
+			if !ok {
+				return nil, false
 			}
+			items[i][field] = text
 		}
 	}
-	return true
+	return items, true
 }

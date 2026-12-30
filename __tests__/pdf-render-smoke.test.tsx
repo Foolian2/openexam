@@ -130,6 +130,30 @@ describe("PDF rendering smoke tests", () => {
     expectUnicodeFonts(pdf)
   })
 
+  it("renders an answer sheet whose stored content is deeply nested", async () => {
+    let nested: unknown = "x"
+    for (let i = 0; i < 10_000; i++) nested = [nested]
+    const pdf = await renderToBuffer(
+      <ExamPrintDocument
+        exam={buildExamMeta(exam)}
+        questions={buildExamQuestions(exam, false)}
+        answerSheets={buildAnswerSheets(exam, [
+          {
+            ...session,
+            answers: [
+              {
+                questionId: "q2",
+                content: { type: "CODE", code: "x", language: "py", nested },
+              },
+            ],
+          },
+        ])}
+        withSolutions={false}
+      />
+    )
+    expect(Buffer.from(pdf).subarray(0, 5).toString()).toBe("%PDF-")
+  })
+
   it("renders the student result document to a PDF buffer", async () => {
     const meta = buildExamMeta(exam)
     const pdf = await renderToBuffer(

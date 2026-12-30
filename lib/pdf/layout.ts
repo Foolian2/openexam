@@ -9,21 +9,13 @@ type HyphenationCallback = Parameters<
 const CHARS_PER_LINE = 45
 const MAX_LINES_KEPT_TOGETHER = 30
 
-function estimatedLines(value: unknown): number {
-  if (typeof value === "string") {
-    return value
-      .split("\n")
-      .reduce(
-        (sum, line) =>
-          sum + Math.max(1, Math.ceil(line.length / CHARS_PER_LINE)),
-        0
-      )
-  }
-  if (!value || typeof value !== "object") return 0
-  return Object.values(value).reduce<number>(
-    (sum, entry) => sum + estimatedLines(entry),
-    0
-  )
+function estimatedLines(text: string): number {
+  return text
+    .split("\n")
+    .reduce(
+      (sum, line) => sum + Math.max(1, Math.ceil(line.length / CHARS_PER_LINE)),
+      0
+    )
 }
 
 /**
@@ -32,7 +24,20 @@ function estimatedLines(value: unknown): number {
  * prints it over itself. So only blocks that surely fit one are kept together.
  */
 export function keepTogether(...content: unknown[]): boolean {
-  return estimatedLines(content) <= MAX_LINES_KEPT_TOGETHER
+  // A list of what is left to visit rather than recursion, so that no nesting
+  // depth of stored content can exhaust the call stack.
+  const pending = [...content]
+  let lines = 0
+  while (pending.length > 0) {
+    const value = pending.pop()
+    if (typeof value === "string") {
+      lines += estimatedLines(value)
+      if (lines > MAX_LINES_KEPT_TOGETHER) return false
+    } else if (value && typeof value === "object") {
+      for (const entry of Object.values(value)) pending.push(entry)
+    }
+  }
+  return true
 }
 
 const LONGEST_UNBROKEN = 20
